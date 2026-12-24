@@ -1,0 +1,1374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OBSIDIAN GAMBIT — Chess Against the Dreamer</title>
+<style>
+  :root{
+    --bg-void: #05040a;
+    --obsidian-dark: #120e14;
+    --obsidian-light: #2a2130;
+    --blood: #7d1128;
+    --blood-bright: #d81e4c;
+    --gold: #c9a24b;
+    --sickly: #4a7f5b;
+    --purple-glow: #7b3fb0;
+    --text-main: #d8cfe0;
+    --text-dim: #8a7f96;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; min-height:100%;
+    background:
+      radial-gradient(ellipse at 20% -10%, #2a0d1a 0%, transparent 55%),
+      radial-gradient(ellipse at 90% 110%, #0d1a24 0%, transparent 55%),
+      var(--bg-void);
+    color:var(--text-main);
+    font-family: 'Trebuchet MS', 'Segoe UI', ui-serif, Georgia, serif;
+  }
+  .wrap{
+    max-width:1100px; margin:0 auto; padding:24px 16px 60px;
+  }
+  h1.title{
+    text-align:center;
+    font-size:clamp(1.6rem, 4vw, 2.6rem);
+    letter-spacing:0.12em;
+    text-transform:uppercase;
+    margin:8px 0 2px;
+    color:var(--blood-bright);
+    text-shadow: 0 0 18px rgba(216,30,76,0.55), 0 0 40px rgba(123,63,176,0.35);
+  }
+  .subtitle{
+    text-align:center;
+    color:var(--text-dim);
+    font-style:italic;
+    letter-spacing:0.04em;
+    margin-bottom:22px;
+    font-size:0.95rem;
+  }
+  .layout{
+    display:flex; gap:26px; align-items:flex-start; justify-content:center; flex-wrap:wrap;
+  }
+  .board-col{ display:flex; flex-direction:column; align-items:center; gap:14px; }
+  .side-col{
+    width:300px; display:flex; flex-direction:column; gap:14px;
+  }
+  .panel{
+    background:linear-gradient(180deg, rgba(42,33,48,0.55), rgba(18,14,20,0.75));
+    border:1px solid rgba(201,162,75,0.18);
+    border-radius:10px;
+    padding:14px 16px;
+    box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+  }
+  .panel h3{
+    margin:0 0 8px; font-size:0.78rem; letter-spacing:0.14em; text-transform:uppercase;
+    color:var(--gold); font-weight:600;
+  }
+  #boardWrap{
+    position:relative;
+    width:min(88vw, 560px);
+    height:min(88vw, 560px);
+    border-radius:8px;
+    box-shadow: 0 0 0 1px rgba(201,162,75,0.25), 0 25px 70px rgba(0,0,0,0.75), 0 0 70px rgba(123,63,176,0.18);
+    overflow:hidden;
+    background:#020103;
+    cursor:grab;
+  }
+  #boardWrap:active{ cursor:grabbing; }
+  #threeCanvas{ display:block; width:100%; height:100%; touch-action:none; }
+  #boardLoading{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    color:var(--text-dim); font-size:0.85rem; letter-spacing:0.1em; text-transform:uppercase;
+    background:#020103; z-index:2; text-align:center; padding:20px;
+  }
+  #boardLoading.hidden{ display:none; }
+  .board-hint{ color:var(--text-dim); font-size:0.72rem; letter-spacing:0.06em; text-align:center; opacity:0.8; }
+  .files-ranks{ color:var(--text-dim); font-size:0.7rem; text-align:center; letter-spacing:0.3em; }
+
+  .meter-row{ display:flex; align-items:center; gap:8px; margin-bottom:6px; font-size:0.85rem;}
+  .meter{
+    flex:1; height:12px; border-radius:6px; background:#1a1420; overflow:hidden;
+    border:1px solid rgba(216,30,76,0.3);
+  }
+  .meter > div{ height:100%; background:linear-gradient(90deg, var(--purple-glow), var(--blood-bright)); transition:width 0.4s; }
+  .status-line{ font-size:0.88rem; line-height:1.5; color:var(--text-main); min-height:2.6em; }
+  .status-line b{ color:var(--gold); }
+  #log{
+    height:190px; overflow-y:auto; font-size:0.8rem; line-height:1.5; color:var(--text-dim);
+    display:flex; flex-direction:column-reverse; gap:4px;
+    padding-right:4px;
+  }
+  #log .entry{ border-left:2px solid rgba(201,162,75,0.3); padding-left:8px; }
+  #log .entry.flavor{ color:var(--blood-bright); font-style:italic; }
+  #log .entry.book{ color:var(--purple-glow); font-weight:bold; }
+  #log .entry.curse{ color:#e8b23a; font-weight:bold; }
+
+  .book-status{ font-size:0.85rem; }
+  .book-status .avail{ color:var(--sickly); font-weight:bold; }
+  .book-status .used{ color:var(--text-dim); }
+
+  .captured-row{ display:flex; flex-wrap:wrap; gap:4px; min-height:28px; font-size:1.1rem; }
+  .captured-row span{ opacity:0.85; filter:grayscale(0.4); }
+
+  button.action{
+    background:linear-gradient(180deg, #3a2438, #201220);
+    border:1px solid rgba(201,162,75,0.4);
+    color:var(--gold);
+    padding:9px 14px; border-radius:6px; cursor:pointer;
+    font-size:0.82rem; letter-spacing:0.08em; text-transform:uppercase;
+    width:100%;
+  }
+  button.action:hover{ background:linear-gradient(180deg, #4a2c48, #281628); }
+
+  /* Overlays */
+  .overlay{
+    position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(3,2,6,0.88); z-index:50; flex-direction:column; text-align:center; padding:20px;
+    backdrop-filter: blur(2px);
+  }
+  .overlay.show{ display:flex; }
+  .curse-title{
+    font-size:1.6rem; letter-spacing:0.1em; text-transform:uppercase; color:var(--blood-bright);
+    text-shadow:0 0 20px rgba(216,30,76,0.8); margin-bottom:10px; animation:pulse 0.9s infinite;
+  }
+  @keyframes pulse{ 0%,100%{ transform:scale(1);} 50%{ transform:scale(1.05);} }
+  .curse-timer{ font-size:5rem; font-weight:bold; color:var(--gold); text-shadow:0 0 30px rgba(201,162,75,0.8); }
+  .curse-sub{ color:var(--text-dim); max-width:420px; margin-top:10px; font-size:0.9rem; }
+
+  .end-title{ font-size:2.2rem; letter-spacing:0.08em; text-transform:uppercase; margin-bottom:14px; }
+  .end-title.loss{ color:var(--blood-bright); text-shadow:0 0 30px rgba(216,30,76,0.9); }
+  .end-title.win{ color:var(--gold); text-shadow:0 0 30px rgba(201,162,75,0.9); }
+  .end-title.draw{ color:var(--text-dim); }
+  .end-sub{ max-width:480px; color:var(--text-main); line-height:1.6; margin-bottom:20px; }
+
+  .rules-toggle{ cursor:pointer; color:var(--text-dim); font-size:0.78rem; text-align:center; margin-top:6px; text-decoration:underline; }
+  #rulesPanel{ display:none; max-width:820px; margin:14px auto 0; font-size:0.85rem; line-height:1.6; color:var(--text-dim); }
+  #rulesPanel.show{ display:block; }
+  #rulesPanel b{ color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 class="title">Obsidian Gambit</h1>
+  <div class="subtitle">The Last Free Men make their stand upon the Book of Death.</div>
+
+  <div class="layout">
+    <div class="side-col">
+      <div class="panel">
+        <h3>Cthulhu's Power</h3>
+        <div class="meter-row">
+          <div class="meter"><div id="soulMeter" style="width:0%"></div></div>
+          <span id="soulCount">0</span>
+        </div>
+        <div class="status-line" id="statusLine">The board awaits. Move a soldier to begin the ritual.</div>
+      </div>
+
+      <div class="panel">
+        <h3>Souls Devoured</h3>
+        <div class="captured-row" id="capturedByBlack" title="Your soldiers, lost to the dark"></div>
+        <div class="captured-row" id="capturedByWhite" title="The Dead Legion, banished"></div>
+      </div>
+
+      <div class="panel">
+        <h3>Book of Death</h3>
+        <div class="book-status" id="bookStatus">Sealed. Cthulhu has not yet opened it.</div>
+      </div>
+    </div>
+
+    <div class="board-col">
+      <div id="boardWrap">
+        <canvas id="threeCanvas"></canvas>
+        <div id="boardLoading">Carving the obsidian board...</div>
+      </div>
+      <div class="board-hint">drag to rotate &nbsp;•&nbsp; scroll to zoom &nbsp;•&nbsp; click a square to move</div>
+      <button class="action" id="restartBtn" style="width:auto; padding:10px 24px;">Restart the Ritual</button>
+    </div>
+
+    <div class="side-col">
+      <div class="panel">
+        <h3>Chronicle</h3>
+        <div id="log"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rules-toggle" id="rulesToggle">— show the Totalitarian Rules —</div>
+  <div id="rulesPanel">
+    <p><b>No Mercy:</b> Every captured piece, yours or his, feeds Cthulhu's power. As his power grows, he thinks deeper and plays crueler.</p>
+    <p><b>Mind Pressure:</b> Every 5th move you make, Cthulhu whispers a madness curse. You have 10 seconds to move — hesitate, and a soldier's mind snaps and moves itself.</p>
+    <p><b>The Book of Death:</b> Once per game, Cthulhu may open the Book of Death to drag one of his fallen back from oblivion as a super-pawn, moving with the fury of a Queen.</p>
+    <p><b>The Stakes:</b> Checkmate Cthulhu's King and the dreamer sleeps again. Let your own King fall, and your mind belongs to him forever.</p>
+  </div>
+</div>
+
+<div class="overlay" id="curseOverlay">
+  <div class="curse-title">Mind Pressure</div>
+  <div class="curse-timer" id="curseTimer">10</div>
+  <div class="curse-sub">Cthulhu whispers madness into your ranks. Move now, dictator — or a soldier's will breaks and it moves on its own.</div>
+</div>
+
+<div class="overlay" id="endOverlay">
+  <div class="end-title" id="endTitle"></div>
+  <div class="end-sub" id="endSub"></div>
+  <button class="action" id="endRestartBtn" style="width:auto; padding:10px 28px;">Begin Again</button>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script>
+// ===================== ENGINE START (pure logic, no DOM) =====================
+const PIECE_VALUE = {P:1,N:3,B:3,R:5,Q:9,K:0,S:9};
+
+function initialBoard(){
+  const b = Array.from({length:8},()=>Array(8).fill(null));
+  const back = ['R','N','B','Q','K','B','N','R'];
+  for(let c=0;c<8;c++){
+    b[0][c]='b'+back[c];
+    b[1][c]='bP';
+    b[6][c]='wP';
+    b[7][c]='w'+back[c];
+  }
+  return b;
+}
+
+function newState(){
+  return {
+    board: initialBoard(),
+    turn: 'w',
+    castling: {wK:true,wQ:true,bK:true,bQ:true},
+    ep: null
+  };
+}
+
+function cloneState(s){
+  return {
+    board: s.board.map(row=>row.slice()),
+    turn: s.turn,
+    castling: {...s.castling},
+    ep: s.ep ? {...s.ep} : null
+  };
+}
+
+function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+function color(p){ return p ? p[0] : null; }
+function ptype(p){ return p ? p[1] : null; }
+function enemyOf(c){ return c==='w' ? 'b' : 'w'; }
+
+const ROOK_DIRS=[[1,0],[-1,0],[0,1],[0,-1]];
+const BISHOP_DIRS=[[1,1],[1,-1],[-1,1],[-1,-1]];
+const QUEEN_DIRS=[...ROOK_DIRS,...BISHOP_DIRS];
+const KNIGHT_D=[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]];
+
+function slideMoves(board,r,c,dirs,col){
+  const moves=[];
+  for(const [dr,dc] of dirs){
+    let nr=r+dr, nc=c+dc;
+    while(inBounds(nr,nc)){
+      const t=board[nr][nc];
+      if(!t){ moves.push({fr:r,fc:c,tr:nr,tc:nc,flag:'normal'}); }
+      else{
+        if(color(t)!==col) moves.push({fr:r,fc:c,tr:nr,tc:nc,flag:'capture'});
+        break;
+      }
+      nr+=dr; nc+=dc;
+    }
+  }
+  return moves;
+}
+
+function isSquareAttacked(state,r,c,byColor){
+  const board=state.board;
+  const dr = byColor==='w' ? 1 : -1;
+  for(const dc of [-1,1]){
+    const pr=r+dr, pc=c+dc;
+    if(inBounds(pr,pc) && board[pr][pc]===byColor+'P') return true;
+  }
+  for(const [ddr,ddc] of KNIGHT_D){
+    const nr=r+ddr, nc=c+ddc;
+    if(inBounds(nr,nc) && board[nr][nc]===byColor+'N') return true;
+  }
+  for(const [ddr,ddc] of QUEEN_DIRS){
+    const nr=r+ddr, nc=c+ddc;
+    if(inBounds(nr,nc) && board[nr][nc]===byColor+'K') return true;
+  }
+  for(const [ddr,ddc] of ROOK_DIRS){
+    let nr=r+ddr, nc=c+ddc;
+    while(inBounds(nr,nc)){
+      const t=board[nr][nc];
+      if(t){
+        if(color(t)===byColor && (ptype(t)==='R'||ptype(t)==='Q'||ptype(t)==='S')) return true;
+        break;
+      }
+      nr+=ddr; nc+=ddc;
+    }
+  }
+  for(const [ddr,ddc] of BISHOP_DIRS){
+    let nr=r+ddr, nc=c+ddc;
+    while(inBounds(nr,nc)){
+      const t=board[nr][nc];
+      if(t){
+        if(color(t)===byColor && (ptype(t)==='B'||ptype(t)==='Q'||ptype(t)==='S')) return true;
+        break;
+      }
+      nr+=ddr; nc+=ddc;
+    }
+  }
+  return false;
+}
+
+function pseudoMoves(state,r,c){
+  const board=state.board;
+  const p=board[r][c];
+  if(!p) return [];
+  const col=color(p), t=ptype(p);
+  let moves=[];
+  if(t==='R') moves=slideMoves(board,r,c,ROOK_DIRS,col);
+  else if(t==='B') moves=slideMoves(board,r,c,BISHOP_DIRS,col);
+  else if(t==='Q'||t==='S') moves=slideMoves(board,r,c,QUEEN_DIRS,col);
+  else if(t==='N'){
+    for(const [dr,dc] of KNIGHT_D){
+      const nr=r+dr, nc=c+dc;
+      if(!inBounds(nr,nc)) continue;
+      const tgt=board[nr][nc];
+      if(!tgt || color(tgt)!==col) moves.push({fr:r,fc:c,tr:nr,tc:nc,flag:tgt?'capture':'normal'});
+    }
+  } else if(t==='K'){
+    for(const [dr,dc] of QUEEN_DIRS){
+      const nr=r+dr, nc=c+dc;
+      if(!inBounds(nr,nc)) continue;
+      const tgt=board[nr][nc];
+      if(!tgt || color(tgt)!==col) moves.push({fr:r,fc:c,tr:nr,tc:nc,flag:tgt?'capture':'normal'});
+    }
+    const rights=state.castling;
+    const homeRow = col==='w' ? 7 : 0;
+    if(r===homeRow && c===4){
+      const canK = col==='w' ? rights.wK : rights.bK;
+      const canQ = col==='w' ? rights.wQ : rights.bQ;
+      const eCol = enemyOf(col);
+      if(canK && !board[homeRow][5] && !board[homeRow][6] && board[homeRow][7]===col+'R'){
+        if(!isSquareAttacked(state,homeRow,4,eCol) && !isSquareAttacked(state,homeRow,5,eCol) && !isSquareAttacked(state,homeRow,6,eCol)){
+          moves.push({fr:r,fc:c,tr:homeRow,tc:6,flag:'castleK'});
+        }
+      }
+      if(canQ && !board[homeRow][3] && !board[homeRow][2] && !board[homeRow][1] && board[homeRow][0]===col+'R'){
+        if(!isSquareAttacked(state,homeRow,4,eCol) && !isSquareAttacked(state,homeRow,3,eCol) && !isSquareAttacked(state,homeRow,2,eCol)){
+          moves.push({fr:r,fc:c,tr:homeRow,tc:2,flag:'castleQ'});
+        }
+      }
+    }
+  } else if(t==='P'){
+    const dr = col==='w' ? -1 : 1;
+    const startRow = col==='w' ? 6 : 1;
+    const promoRow = col==='w' ? 0 : 7;
+    const nr=r+dr;
+    if(inBounds(nr,c) && !board[nr][c]){
+      moves.push({fr:r,fc:c,tr:nr,tc:c,flag: nr===promoRow ? 'promotion' : 'normal'});
+      const nr2=r+2*dr;
+      if(r===startRow && !board[nr2][c]){
+        moves.push({fr:r,fc:c,tr:nr2,tc:c,flag:'double'});
+      }
+    }
+    for(const dc of [-1,1]){
+      const nc=c+dc;
+      if(!inBounds(nr,nc)) continue;
+      const tgt=board[nr][nc];
+      if(tgt && color(tgt)!==col){
+        moves.push({fr:r,fc:c,tr:nr,tc:nc,flag: nr===promoRow ? 'promotion' : 'capture'});
+      } else if(!tgt && state.ep && state.ep.r===nr && state.ep.c===nc){
+        moves.push({fr:r,fc:c,tr:nr,tc:nc,flag:'enpassant'});
+      }
+    }
+  }
+  return moves;
+}
+
+function findKing(board,col){
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++) if(board[r][c]===col+'K') return [r,c];
+  return [-1,-1];
+}
+
+function isInCheck(state,col){
+  const [kr,kc]=findKing(state.board,col);
+  if(kr===-1) return false;
+  return isSquareAttacked(state,kr,kc,enemyOf(col));
+}
+
+function applyMove(state, move){
+  const s = cloneState(state);
+  const board=s.board;
+  const piece = board[move.fr][move.fc];
+  const col = color(piece);
+  let captured = null;
+  s.ep = null;
+
+  if(move.flag==='enpassant'){
+    captured = board[move.fr][move.tc];
+    board[move.fr][move.tc]=null;
+  } else if(board[move.tr][move.tc]){
+    captured = board[move.tr][move.tc];
+  }
+
+  board[move.tr][move.tc] = piece;
+  board[move.fr][move.fc] = null;
+
+  if(move.flag==='double'){
+    s.ep = {r:(move.fr+move.tr)/2, c:move.fc};
+  }
+  if(move.flag==='promotion'){
+    board[move.tr][move.tc] = col+'Q';
+  }
+  if(move.flag==='castleK'){
+    const row=move.fr;
+    board[row][5]=board[row][7];
+    board[row][7]=null;
+  }
+  if(move.flag==='castleQ'){
+    const row=move.fr;
+    board[row][3]=board[row][0];
+    board[row][0]=null;
+  }
+  if(ptype(piece)==='K'){
+    if(col==='w'){ s.castling.wK=false; s.castling.wQ=false; }
+    else { s.castling.bK=false; s.castling.bQ=false; }
+  }
+  const killRight=(r,c)=>{
+    if(r===0&&c===0) s.castling.bQ=false;
+    if(r===0&&c===7) s.castling.bK=false;
+    if(r===7&&c===0) s.castling.wQ=false;
+    if(r===7&&c===7) s.castling.wK=false;
+  };
+  killRight(move.fr,move.fc);
+  killRight(move.tr,move.tc);
+
+  s.turn = enemyOf(col);
+  return {state:s, captured, movedPiece:piece};
+}
+
+function allLegalMoves(state,col){
+  const moves=[];
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=state.board[r][c];
+    if(p && color(p)===col){
+      const pm=pseudoMoves(state,r,c);
+      for(const m of pm){
+        const {state:ns} = applyMove(state,m);
+        if(!isInCheck(ns,col)) moves.push(m);
+      }
+    }
+  }
+  return moves;
+}
+
+function gameStatus(state,col){
+  const moves = allLegalMoves(state,col);
+  if(moves.length===0){
+    return isInCheck(state,col) ? 'checkmate' : 'stalemate';
+  }
+  return 'ongoing';
+}
+
+// Center-distance table shared by all piece types: rewards central control.
+const CENTER_BONUS = (()=>{
+  const t=[];
+  for(let r=0;r<8;r++){ t.push([]); for(let c=0;c<8;c++){
+    const dr=Math.abs(r-3.5), dc=Math.abs(c-3.5);
+    t[r].push(0.30 - (dr+dc)*0.045);
+  }}
+  return t;
+})();
+
+function evaluate(state){
+  let score=0;
+  for(let r=0;r<8;r++) for(let c=0;c<8;c++){
+    const p=state.board[r][c];
+    if(!p) continue;
+    const t=ptype(p), col=color(p);
+    let val=PIECE_VALUE[t]||0;
+    if(t==='N'||t==='B'||t==='Q'||t==='S') val += CENTER_BONUS[r][c];
+    else if(t==='P'){
+      val += CENTER_BONUS[r][c]*0.5;
+      val += (col==='w' ? (6-r) : (r-1)) * 0.045; // reward advancing toward promotion
+    } else if(t==='K'){
+      // king safety: mild penalty for wandering into the open mid-board early
+      val -= CENTER_BONUS[r][c]*0.4;
+    }
+    score += col==='b' ? val : -val;
+  }
+  return score;
+}
+
+// MVV-LVA style ordering so alpha-beta prunes far more branches: try captures
+// of the most valuable victim with the least valuable attacker first.
+function orderMoves(state, moves){
+  return moves.map(m=>{
+    const victim = state.board[m.tr][m.tc];
+    const attacker = state.board[m.fr][m.fc];
+    let s = 0;
+    if(victim) s += 100 + (PIECE_VALUE[ptype(victim)]||0)*10 - (PIECE_VALUE[ptype(attacker)]||0);
+    if(m.flag==='enpassant') s += 100;
+    if(m.flag==='promotion') s += 80;
+    if(m.flag==='castleK'||m.flag==='castleQ') s += 5;
+    return {m,s};
+  }).sort((a,b)=>b.s-a.s).map(x=>x.m);
+}
+
+// Quiescence search: after the normal search bottoms out, keep resolving
+// captures until the position is "quiet" so the AI doesn't hand away a piece
+// right at the edge of its lookahead (the classic horizon-effect blunder).
+function quiescence(state, alpha, beta, qdepth, deadline){
+  const col = state.turn;
+  if(Date.now() > deadline) return evaluate(state);
+  const status = gameStatus(state,col);
+  if(status==='checkmate') return col==='b' ? -9999 : 9999;
+  if(status==='stalemate') return 0;
+  const standPat = evaluate(state);
+  if(qdepth<=0) return standPat;
+  if(col==='b'){
+    if(standPat>=beta) return beta;
+    if(standPat>alpha) alpha=standPat;
+  } else {
+    if(standPat<=alpha) return alpha;
+    if(standPat<beta) beta=standPat;
+  }
+  const captures = allLegalMoves(state,col).filter(m=>state.board[m.tr][m.tc] || m.flag==='enpassant');
+  const ordered = orderMoves(state, captures);
+  for(const m of ordered){
+    const {state:ns}=applyMove(state,m);
+    const val = quiescence(ns, alpha, beta, qdepth-1, deadline);
+    if(col==='b'){
+      if(val>alpha) alpha=val;
+      if(alpha>=beta) break;
+    } else {
+      if(val<beta) beta=val;
+      if(beta<=alpha) break;
+    }
+  }
+  return col==='b' ? alpha : beta;
+}
+
+function search(state, depth, alpha, beta, deadline){
+  const col = state.turn;
+  if(Date.now() > deadline) return evaluate(state);
+  const status = gameStatus(state,col);
+  if(status==='checkmate') return col==='b' ? -9999-depth : 9999+depth;
+  if(status==='stalemate') return 0;
+  if(depth<=0) return quiescence(state, alpha, beta, 4, deadline);
+  const moves = orderMoves(state, allLegalMoves(state,col));
+  if(col==='b'){
+    let best=-Infinity;
+    for(const m of moves){
+      const {state:ns}=applyMove(state,m);
+      best=Math.max(best, search(ns, depth-1, alpha, beta, deadline));
+      alpha=Math.max(alpha,best);
+      if(beta<=alpha) break;
+    }
+    return best;
+  } else {
+    let best=Infinity;
+    for(const m of moves){
+      const {state:ns}=applyMove(state,m);
+      best=Math.min(best, search(ns, depth-1, alpha, beta, deadline));
+      beta=Math.min(beta,best);
+      if(beta<=alpha) break;
+    }
+    return best;
+  }
+}
+
+// Iterative deepening: search depth 1, then 2, then 3... until the time
+// budget runs out, always keeping the best move found from the last fully
+// completed depth. This lets Cthulhu search as deep as time allows instead
+// of a fixed shallow depth, and search gets better move ordering each pass.
+function pickAIMove(state, timeBudgetMs){
+  let moves = orderMoves(state, allLegalMoves(state,'b'));
+  if(moves.length===0) return null;
+  const deadline = Date.now() + timeBudgetMs;
+  let bestMove = moves[0];
+  const maxDepth = 6;
+  for(let depth=1; depth<=maxDepth; depth++){
+    if(Date.now() > deadline) break;
+    let bestScore=-Infinity, currentBest=null, aborted=false;
+    for(const m of moves){
+      if(Date.now() > deadline){ aborted=true; break; }
+      const {state:ns} = applyMove(state,m);
+      const val = search(ns, depth-1, -Infinity, Infinity, deadline);
+      if(val > bestScore){ bestScore=val; currentBest=m; }
+    }
+    if(!aborted && currentBest){
+      bestMove = currentBest;
+      if(bestScore >= 9000) break; // forced mate found, no need to search deeper
+      moves.splice(moves.indexOf(currentBest),1);
+      moves.unshift(currentBest); // search the prior best move first next iteration
+    } else {
+      break;
+    }
+  }
+  return bestMove;
+}
+// ===================== ENGINE END =====================
+
+if(typeof module !== 'undefined' && module.exports){
+  module.exports = { newState, applyMove, allLegalMoves, gameStatus, isInCheck, pickAIMove, cloneState, findKing };
+}
+
+// ===================== UI LAYER =====================
+if(typeof document !== 'undefined'){
+(function(){
+  const WHITE_ICON = {K:'👑',Q:'⚔️',R:'🛡️',N:'🐎',B:'✝️',P:'💂'};
+  const BLACK_ICON = {K:'🐙',Q:'👹',R:'🗿',N:'🐴',B:'🧙',P:'🧟',S:'💀'};
+  const WHITE_NAME = {K:'The Iron Dictator',Q:'Elite General',R:'War Tank',N:'Armed Rider',B:'State Priest',P:'Foot Soldier'};
+  const BLACK_NAME = {K:'Cthulhu, the Great Dreamer',Q:'Flesh-Ripping Banshee',R:'Stone Gargoyle',N:'Skeletal Horse',B:'Rotting Necromancer',P:'Crawling Zombie',S:'Risen Super-Pawn'};
+
+  let state = newState();
+  let selected = null; // {r,c}
+  let legalForSelected = [];
+  let whiteMoveCount = 0;
+  let blackMoveCount = 0;
+  let souls = 0;
+  let bookOfDeathUsed = false;
+  let capturedBlack = []; // black pieces that died (captured by white)
+  let capturedWhite = []; // white pieces that died (captured by black)
+  let gameOver = false;
+  let curseTimerHandle = null;
+  let curseSecondsLeft = 10;
+  let curseActive = false;
+  let aiThinking = false;
+
+  const statusEl = document.getElementById('statusLine');
+  const logEl = document.getElementById('log');
+  const soulMeterEl = document.getElementById('soulMeter');
+  const soulCountEl = document.getElementById('soulCount');
+  const bookStatusEl = document.getElementById('bookStatus');
+  const capturedByBlackEl = document.getElementById('capturedByBlack');
+  const capturedByWhiteEl = document.getElementById('capturedByWhite');
+  const curseOverlay = document.getElementById('curseOverlay');
+  const curseTimerEl = document.getElementById('curseTimer');
+  const endOverlay = document.getElementById('endOverlay');
+
+  const FLAVOR_CAPTURE = [
+    "A soul is torn loose and swallowed by the dark.",
+    "Its scream echoes into the void beneath the board.",
+    "Cthulhu's hunger deepens.",
+    "The obsidian drinks another life.",
+    "No mercy. No burial. Only feeding."
+  ];
+
+  function log(msg, cls){
+    const div=document.createElement('div');
+    div.className='entry'+(cls?' '+cls:'');
+    div.textContent=msg;
+    logEl.prepend(div);
+  }
+
+  function pieceLabel(p){
+    if(!p) return '';
+    const col=color(p), t=ptype(p);
+    return col==='w' ? WHITE_NAME[t] : BLACK_NAME[t];
+  }
+
+  // ===================== 3D SCENE (Three.js) =====================
+  let renderer, scene, camera, controls, clock;
+  let tileMeshes = [];       // flat list of all 64 tile meshes, each tagged userData={r,c}
+  let pieceGroup, highlightGroup;
+  let pieceMeshList = [];    // [{group, baseY, phase}] for idle-bob animation
+  let pulseMeshes = [];      // highlight rings that should pulse each frame
+
+  const MAT = {};
+  function buildMaterials(){
+    MAT.lightTile = new THREE.MeshStandardMaterial({color:0xcbb694, metalness:0.12, roughness:0.55});
+    MAT.darkTile  = new THREE.MeshStandardMaterial({color:0x100910, metalness:0.75, roughness:0.12});
+    MAT.slab      = new THREE.MeshStandardMaterial({color:0x0a0710, metalness:0.6, roughness:0.3});
+    MAT.selRing     = new THREE.MeshStandardMaterial({color:0xc9a24b, emissive:0xc9a24b, emissiveIntensity:1.4, metalness:0.3, roughness:0.3});
+    MAT.legalDot    = new THREE.MeshStandardMaterial({color:0xc9a24b, emissive:0xc9a24b, emissiveIntensity:1.8});
+    MAT.captureRing = new THREE.MeshStandardMaterial({color:0xd81e4c, emissive:0xd81e4c, emissiveIntensity:1.6});
+    MAT.checkRing   = new THREE.MeshStandardMaterial({color:0xff2244, emissive:0xff2244, emissiveIntensity:2.2});
+    // Wholesome: warm ivory-and-gold marble, like a carved hero figurine
+    MAT.white       = new THREE.MeshStandardMaterial({color:0xf3e6c4, metalness:0.35, roughness:0.32, emissive:0x241a06, emissiveIntensity:0.12});
+    MAT.whiteAccent = new THREE.MeshStandardMaterial({color:0xd9b45c, metalness:0.65, roughness:0.22, emissive:0x2c1c00, emissiveIntensity:0.18});
+    // Fearsome: dripping obsidian with a restless blood-and-void glow
+    MAT.black       = new THREE.MeshStandardMaterial({color:0x160c1e, metalness:0.5, roughness:0.3, emissive:0x2a0a18, emissiveIntensity:0.3});
+    MAT.blackAccent = new THREE.MeshStandardMaterial({color:0x3d1236, metalness:0.35, roughness:0.4, emissive:0x62102c, emissiveIntensity:0.55});
+    MAT.eye         = new THREE.MeshStandardMaterial({color:0xff3355, emissive:0xff2244, emissiveIntensity:2.5});
+    MAT.superGlow   = new THREE.MeshStandardMaterial({color:0x2a0714, metalness:0.5, roughness:0.25, emissive:0xd81e4c, emissiveIntensity:0.9});
+    // Jewels set into crowns, and pale bone for the skeletal knight's jaw
+    MAT.gemWhite    = new THREE.MeshStandardMaterial({color:0x3fa8ff, emissive:0x1a5fae, emissiveIntensity:1.0, metalness:0.25, roughness:0.12});
+    MAT.gemBlack    = new THREE.MeshStandardMaterial({color:0xff2244, emissive:0xd81e4c, emissiveIntensity:1.4, metalness:0.25, roughness:0.12});
+    MAT.bone        = new THREE.MeshStandardMaterial({color:0xcfc6ac, metalness:0.05, roughness:0.6, emissive:0x1a0a10, emissiveIntensity:0.05});
+  }
+
+  function addEyes(g, x, y, z, spread){
+    [-1,1].forEach(sgn=>{
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035,10,10), MAT.eye);
+      eye.position.set(x + sgn*spread, y, z);
+      g.add(eye);
+    });
+  }
+
+  // A turned/lathed profile — the technique real ornate chess pieces use: a
+  // 2D silhouette of [radius,height] pairs revolved around the Y axis into a
+  // smooth sculpted body, rather than stacked primitives.
+  function lathe(profile, material, segments){
+    const pts = profile.map(([x,y])=>new THREE.Vector2(x,y));
+    return new THREE.Mesh(new THREE.LatheGeometry(pts, segments||26), material);
+  }
+  function bandRing(radius, tube, material, y){
+    const m = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 10, 28), material);
+    m.rotation.x = Math.PI/2;
+    m.position.y = y;
+    return m;
+  }
+  // Grounding pedestal for the primitive-stack pieces (knights, black rook,
+  // black king) whose bodies aren't lathed, so every piece still reads as
+  // standing on a proper turned base rather than floating.
+  function pedestal(material){
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.4,0.1,24), material);
+    m.position.y = 0.05;
+    return m;
+  }
+
+  const PAWN_PROFILE = [[0,0],[0.36,0],[0.33,0.04],[0.20,0.08],[0.15,0.15],[0.13,0.24],[0.19,0.28],[0.13,0.33],[0.12,0.40],[0.23,0.47],[0.23,0.51],[0.09,0.59],[0,0.63]];
+  const BISHOP_PROFILE = [[0,0],[0.34,0],[0.30,0.05],[0.22,0.10],[0.17,0.20],[0.15,0.34],[0.17,0.46],[0.14,0.55],[0.20,0.58],[0.13,0.62]];
+  const QUEEN_PROFILE = [[0,0],[0.38,0],[0.34,0.05],[0.25,0.10],[0.19,0.22],[0.17,0.36],[0.21,0.44],[0.18,0.52],[0.23,0.58],[0.19,0.64],[0.24,0.70]];
+  const KING_PROFILE = [[0,0],[0.40,0],[0.36,0.05],[0.28,0.10],[0.24,0.22],[0.22,0.40],[0.26,0.50],[0.23,0.58],[0.29,0.66],[0.25,0.74],[0.30,0.80]];
+  const ROOK_PROFILE = [[0,0],[0.40,0],[0.37,0.05],[0.31,0.09],[0.31,0.46],[0.35,0.51],[0.30,0.55],[0.30,0.60],[0.37,0.63],[0.37,0.66]];
+
+  // Builds a single piece as sculpted geometry — lathed bodies for the
+  // turned pieces (pawns, bishops, queens, the white king and rook) plus
+  // thematic toppers, and hand-composed primitive stacks for the pieces
+  // whose silhouette isn't naturally a turned shape (knights, the gargoyle
+  // rook, and Cthulhu himself). No external models — everything here is
+  // built at runtime, self-contained.
+  function buildPiece(type, col, isSuper){
+    const g = new THREE.Group();
+    const mat = isSuper ? MAT.superGlow : (col==='w' ? MAT.white : MAT.black);
+    const accent = col==='w' ? MAT.whiteAccent : MAT.blackAccent;
+    const gem = col==='w' ? MAT.gemWhite : MAT.gemBlack;
+
+    if(type==='P'){
+      g.add(lathe(PAWN_PROFILE, mat, 22));
+      g.add(bandRing(0.145,0.014,accent,0.30));
+      if(col==='b') addEyes(g, 0, 0.47, 0.19, 0.07);
+    }
+
+    else if(type==='R'){
+      if(col==='w'){
+        g.add(lathe(ROOK_PROFILE, mat, 24));
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.37,0.37,0.03,24), accent);
+        cap.position.y = 0.675; g.add(cap);
+        g.add(bandRing(0.315,0.02,accent,0.30));
+        const crenCount = 6;
+        for(let i=0;i<crenCount;i++){
+          const ang=(i/crenCount)*Math.PI*2;
+          const cren = new THREE.Mesh(new THREE.BoxGeometry(0.14,0.16,0.09), accent);
+          cren.position.set(Math.cos(ang)*0.29, 0.69, Math.sin(ang)*0.29);
+          cren.rotation.y = -ang;
+          g.add(cren);
+        }
+      } else {
+        g.add(pedestal(mat));
+        const body = new THREE.Mesh(new THREE.IcosahedronGeometry(0.33,1), mat);
+        body.scale.set(1,1.22,1);
+        body.position.y=0.1+0.36; g.add(body);
+        g.add(bandRing(0.30,0.03,accent,0.16));
+        [[-0.17,-0.17],[0.17,-0.17],[-0.17,0.17],[0.17,0.17]].forEach(([x,z])=>{
+          const horn = new THREE.Mesh(new THREE.ConeGeometry(0.06,0.24,8), accent);
+          horn.position.set(x, 0.1+0.36+0.33, z); g.add(horn);
+        });
+        const spine = new THREE.Mesh(new THREE.ConeGeometry(0.05,0.2,7), accent);
+        spine.position.set(0, 0.1+0.36+0.30, -0.24);
+        spine.rotation.x = 0.9;
+        g.add(spine);
+        addEyes(g, 0, 0.1+0.42, 0.29, 0.09);
+      }
+    }
+
+    else if(type==='N'){
+      g.add(pedestal(mat));
+      const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.27,0.4,14), mat);
+      chest.position.y=0.1+0.2; g.add(chest);
+      g.add(bandRing(0.20,0.02,accent,0.30));
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.17,0.42,12), mat);
+      neck.position.set(0,0.1+0.4+0.15,0.06);
+      neck.rotation.x = -0.6;
+      g.add(neck);
+      // muzzle: a tapered box reads more like a horse snout than a bare cone
+      const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.15,0.14,0.34), mat);
+      muzzle.position.set(0, 0.1+0.4+0.46, 0.34);
+      muzzle.rotation.x = -1.15;
+      g.add(muzzle);
+      const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.13,0.05,0.28), col==='b' ? MAT.bone : accent);
+      jaw.position.set(0, 0.1+0.4+0.37, 0.32);
+      jaw.rotation.x = -1.15;
+      g.add(jaw);
+      // mane: a row of thin fins along the crest of the neck
+      for(let i=0;i<5;i++){
+        const f = i/4;
+        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.05,0.14,4), accent);
+        fin.position.set(0, 0.1+0.42+f*0.34, -0.02-f*0.18);
+        fin.rotation.x = -0.4;
+        fin.rotation.z = Math.PI;
+        g.add(fin);
+      }
+      [-0.055,0.055].forEach(x=>{
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045,0.15,6), col==='b' ? MAT.bone : accent);
+        ear.position.set(x, 0.1+0.4+0.58, 0.18);
+        ear.rotation.x = -0.3;
+        g.add(ear);
+      });
+      if(col==='b') addEyes(g, 0, 0.1+0.4+0.42, 0.42, 0.075);
+    }
+
+    else if(type==='B'){
+      g.add(lathe(BISHOP_PROFILE, mat, 22));
+      g.add(bandRing(0.155,0.018,accent,0.58));
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.15,18,18), mat);
+      head.position.y=0.74; g.add(head);
+      if(col==='w'){
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.13,0.02,8,24), accent);
+        halo.position.y = head.position.y+0.17;
+        halo.rotation.x = Math.PI/2;
+        g.add(halo);
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.045,10,10), gem);
+        finial.position.y = head.position.y+0.17;
+        g.add(finial);
+      } else {
+        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.085,0), MAT.eye);
+        orb.position.set(0, head.position.y+0.30, 0.06);
+        g.add(orb);
+        addEyes(g, 0, head.position.y, 0.14, 0.06);
+      }
+    }
+
+    else if(type==='Q'){
+      g.add(lathe(QUEEN_PROFILE, mat, 26));
+      g.add(bandRing(0.19,0.016,accent,0.22));
+      g.add(bandRing(0.21,0.016,accent,0.52));
+      const shoulder = new THREE.Mesh(new THREE.TorusGeometry(0.25,0.055,10,26), accent);
+      shoulder.position.y=0.70; shoulder.rotation.x=Math.PI/2; g.add(shoulder);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.15,18,18), mat);
+      head.position.y=0.87; g.add(head);
+      const spikeCount = col==='w' ? 8 : 9;
+      for(let i=0;i<spikeCount;i++){
+        const ang=(i/spikeCount)*Math.PI*2;
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.04, col==='w'?0.2:0.3, 8), accent);
+        spike.position.set(Math.cos(ang)*0.17, head.position.y+0.1, Math.sin(ang)*0.17);
+        g.add(spike);
+        const jewel = new THREE.Mesh(new THREE.SphereGeometry(0.025,8,8), gem);
+        jewel.position.set(Math.cos(ang)*0.17, head.position.y+0.1+(col==='w'?0.2:0.3)*0.5, Math.sin(ang)*0.17);
+        g.add(jewel);
+      }
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(0.05,10,10), gem);
+      crown.position.y = head.position.y+0.16; g.add(crown);
+      if(col==='b') addEyes(g, 0, head.position.y, 0.15, 0.06);
+    }
+
+    else if(type==='K'){
+      if(col==='w'){
+        g.add(lathe(KING_PROFILE, mat, 26));
+        g.add(bandRing(0.23,0.018,accent,0.24));
+        g.add(bandRing(0.27,0.018,accent,0.60));
+        const shoulders = new THREE.Mesh(new THREE.BoxGeometry(0.62,0.14,0.48), accent);
+        shoulders.position.y=0.80; g.add(shoulders);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.175,18,18), mat);
+        head.position.y=1.02; g.add(head);
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.19,0.19,0.08,18), accent);
+        cap.position.y=head.position.y+0.16; g.add(cap);
+        // twin flared wings flanking a central spike — a nod to the great
+        // winged crowns of high-fantasy kings
+        [-1,1].forEach(sgn=>{
+          const wing = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.26,4), accent);
+          wing.position.set(sgn*0.14, cap.position.y+0.1, 0);
+          wing.rotation.z = sgn*0.55;
+          g.add(wing);
+        });
+        const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.05,0.24,0.05), accent);
+        crossV.position.y=cap.position.y+0.16; g.add(crossV);
+        const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.17,0.05,0.05), accent);
+        crossH.position.y=cap.position.y+0.21; g.add(crossH);
+        const gemMesh = new THREE.Mesh(new THREE.SphereGeometry(0.04,10,10), gem);
+        gemMesh.position.y = cap.position.y+0.02;
+        gemMesh.position.z = 0.19;
+        g.add(gemMesh);
+      } else {
+        g.add(pedestal(mat));
+        g.add(bandRing(0.32,0.03,accent,0.20));
+        g.add(bandRing(0.30,0.025,accent,0.42));
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.34,18,18), mat);
+        body.scale.set(1,0.72,1);
+        body.position.y=0.1+0.26; g.add(body);
+        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.32,1), mat);
+        head.position.y=0.1+0.62; g.add(head);
+        const tentacleCount=8;
+        g.userData.tentacles=[];
+        for(let i=0;i<tentacleCount;i++){
+          const ang=(i/tentacleCount)*Math.PI*2;
+          const t1 = new THREE.Mesh(new THREE.ConeGeometry(0.055,0.32,6), accent);
+          t1.position.set(Math.cos(ang)*0.29, head.position.y-0.02, Math.sin(ang)*0.29);
+          t1.rotation.z = Math.cos(ang)*0.9;
+          t1.rotation.x = Math.sin(ang)*0.9;
+          g.add(t1);
+          const t2 = new THREE.Mesh(new THREE.ConeGeometry(0.03,0.26,6), accent);
+          t2.position.set(Math.cos(ang)*0.44, head.position.y+0.12, Math.sin(ang)*0.44);
+          t2.rotation.z = Math.cos(ang)*1.3;
+          t2.rotation.x = Math.sin(ang)*1.3;
+          g.add(t2);
+          g.userData.tentacles.push({mesh:t1, phase:i, baseRotZ:t1.rotation.z, baseRotX:t1.rotation.x});
+          g.userData.tentacles.push({mesh:t2, phase:i+0.5, baseRotZ:t2.rotation.z, baseRotX:t2.rotation.x});
+        }
+        addEyes(g, 0, head.position.y+0.05, 0.30, 0.12);
+        const thirdEye = new THREE.Mesh(new THREE.SphereGeometry(0.055,10,10), MAT.eye);
+        thirdEye.position.set(0, head.position.y+0.22, 0.25);
+        g.add(thirdEye);
+      }
+    }
+
+    g.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=true; } });
+    return g;
+  }
+
+  function buildBoardMeshes(){
+    const boardGroup = new THREE.Group();
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(8.6,0.4,8.6), MAT.slab);
+    slab.position.y=-0.2;
+    slab.receiveShadow=true;
+    boardGroup.add(slab);
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        const light = (r+c)%2===0;
+        const tile = new THREE.Mesh(new THREE.BoxGeometry(0.96,0.12,0.96), light?MAT.lightTile:MAT.darkTile);
+        tile.position.set((c-3.5), 0.06, (r-3.5));
+        tile.receiveShadow=true;
+        tile.userData={r,c};
+        boardGroup.add(tile);
+        tileMeshes.push(tile);
+      }
+    }
+    scene.add(boardGroup);
+  }
+
+  function initLights(){
+    scene.add(new THREE.AmbientLight(0x2a1830, 1.1));
+    const gold = new THREE.DirectionalLight(0xffdba0, 1.15);
+    gold.position.set(3,8,6);
+    gold.castShadow=true;
+    gold.shadow.mapSize.set(1024,1024);
+    gold.shadow.camera.left=-6; gold.shadow.camera.right=6;
+    gold.shadow.camera.top=6; gold.shadow.camera.bottom=-6;
+    scene.add(gold);
+    const redGlow = new THREE.PointLight(0xd81e4c, 1.4, 14, 2);
+    redGlow.position.set(-2,3,-5);
+    scene.add(redGlow);
+    const purpleGlow = new THREE.PointLight(0x7b3fb0, 1.0, 16, 2);
+    purpleGlow.position.set(2,4,-3);
+    scene.add(purpleGlow);
+    const fill = new THREE.PointLight(0x8899ff, 0.35, 20);
+    fill.position.set(0,5,8);
+    scene.add(fill);
+  }
+
+  function resizeRenderer(){
+    const wrap = document.getElementById('boardWrap');
+    const size = wrap.clientWidth;
+    if(!size) return;
+    renderer.setSize(size, size, false);
+    camera.aspect = 1;
+    camera.updateProjectionMatrix();
+  }
+
+  function initThree(){
+    const canvas = document.getElementById('threeCanvas');
+    renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    if('outputEncoding' in renderer) renderer.outputEncoding = THREE.sRGBEncoding;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05040a);
+    scene.fog = new THREE.FogExp2(0x05040a, 0.05);
+
+    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+    camera.position.set(0, 9, 10.2);
+
+    controls = new THREE.OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.2, 0);
+    controls.maxPolarAngle = Math.PI*0.48;
+    controls.minDistance = 6.5;
+    controls.maxDistance = 17;
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.update();
+
+    buildMaterials();
+    initLights();
+    buildBoardMeshes();
+
+    pieceGroup = new THREE.Group(); scene.add(pieceGroup);
+    highlightGroup = new THREE.Group(); scene.add(highlightGroup);
+
+    resizeRenderer();
+    window.addEventListener('resize', resizeRenderer);
+
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointerup', onPointerUp);
+
+    clock = new THREE.Clock();
+    requestAnimationFrame(animate);
+
+    const loadingEl = document.getElementById('boardLoading');
+    if(loadingEl) loadingEl.classList.add('hidden');
+  }
+
+  function animate(){
+    requestAnimationFrame(animate);
+    const t = clock.getElapsedTime();
+    pieceMeshList.forEach(entry=>{
+      entry.group.position.y = entry.baseY + Math.sin(t*1.3 + entry.phase)*0.015;
+      if(entry.group.userData.tentacles){
+        entry.group.userData.tentacles.forEach(td=>{
+          td.mesh.rotation.z = td.baseRotZ + Math.sin(t*1.8+td.phase)*0.14;
+          td.mesh.rotation.x = td.baseRotX + Math.cos(t*1.5+td.phase*1.3)*0.12;
+        });
+      }
+    });
+    pulseMeshes.forEach(m=>{ m.scale.setScalar(1 + Math.sin(t*4)*0.08); });
+    controls.update();
+    renderer.render(scene, camera);
+  }
+
+  // Rebuilds every piece mesh from the current board state. Simplest possible
+  // sync strategy — the board never has more than 32 pieces, so a full
+  // rebuild each move is trivial for WebGL and avoids diffing complexity.
+  function renderBoard(){
+    pieceGroup.clear();
+    pieceMeshList = [];
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        const p = state.board[r][c];
+        if(!p) continue;
+        const col = color(p), t = ptype(p);
+        const isSuper = t==='S';
+        const mesh = buildPiece(t, col, isSuper);
+        mesh.position.set((c-3.5), 0.12, (r-3.5)); // tile top surface sits at y=0.12
+        mesh.userData.r = r; mesh.userData.c = c;
+        pieceGroup.add(mesh);
+        pieceMeshList.push({group:mesh, baseY:0.12, phase:(r*8+c)*0.6});
+      }
+    }
+    updateHighlights();
+  }
+
+  function updateHighlights(){
+    highlightGroup.clear();
+    pulseMeshes = [];
+    if(selected){
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.32,0.44,32), MAT.selRing);
+      ring.rotation.x = -Math.PI/2;
+      ring.position.set((selected.c-3.5), 0.13, (selected.r-3.5));
+      highlightGroup.add(ring);
+    }
+    legalForSelected.forEach(m=>{
+      const occupied = state.board[m.tr][m.tc];
+      if(occupied){
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.38,0.48,32), MAT.captureRing);
+        ring.rotation.x = -Math.PI/2;
+        ring.position.set((m.tc-3.5), 0.14, (m.tr-3.5));
+        highlightGroup.add(ring); pulseMeshes.push(ring);
+      } else {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.1,16,16), MAT.legalDot);
+        dot.position.set((m.tc-3.5), 0.24, (m.tr-3.5));
+        highlightGroup.add(dot);
+      }
+    });
+    ['w','b'].forEach(col=>{
+      const [kr,kc]=findKing(state.board,col);
+      if(kr>=0 && isInCheck(state,col)){
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.42,0.5,32), MAT.checkRing);
+        ring.rotation.x = -Math.PI/2;
+        ring.position.set((kc-3.5), 0.15, (kr-3.5));
+        highlightGroup.add(ring); pulseMeshes.push(ring);
+      }
+    });
+  }
+
+  function updateSideUI(){
+    soulMeterEl.style.width = Math.min(100, souls*6)+'%';
+    soulCountEl.textContent = souls;
+    bookStatusEl.innerHTML = bookOfDeathUsed
+      ? '<span class="used">The Book has been opened. Its power is spent.</span>'
+      : '<span class="avail">Sealed, but Cthulhu\'s fingers hover over its pages...</span>';
+    capturedByBlackEl.innerHTML='';
+    capturedBlack.forEach(p=>{
+      const s=document.createElement('span'); s.textContent=BLACK_ICON[ptype(p)]; s.title=pieceLabel(p);
+      capturedByBlackEl.appendChild(s);
+    });
+    capturedByWhiteEl.innerHTML='';
+    capturedWhite.forEach(p=>{
+      const s=document.createElement('span'); s.textContent=WHITE_ICON[ptype(p)]; s.title=pieceLabel(p);
+      capturedByWhiteEl.appendChild(s);
+    });
+  }
+
+  function setStatus(html){ statusEl.innerHTML = html; }
+
+  function clearSelection(){ selected=null; legalForSelected=[]; }
+
+  // Distinguish a click (select/move a square) from an orbit-drag (rotate the
+  // camera) by how far and how long the pointer moved between down and up.
+  let pointerDownPos = null, pointerDownTime = 0;
+  function onPointerDown(e){ pointerDownPos = {x:e.clientX, y:e.clientY}; pointerDownTime = Date.now(); }
+  function onPointerUp(e){
+    if(!pointerDownPos) return;
+    const dist = Math.hypot(e.clientX-pointerDownPos.x, e.clientY-pointerDownPos.y);
+    const dt = Date.now()-pointerDownTime;
+    pointerDownPos = null;
+    if(dist < 6 && dt < 500) handleBoardClick(e);
+  }
+
+  function handleBoardClick(e){
+    if(gameOver || state.turn!=='w' || aiThinking) return;
+    const canvas = document.getElementById('threeCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const mouse = new THREE.Vector2(
+      ((e.clientX-rect.left)/rect.width)*2-1,
+      -((e.clientY-rect.top)/rect.height)*2+1
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(mouse, camera);
+    const hits = raycaster.intersectObjects(tileMeshes);
+    if(hits.length===0) return;
+    const {r,c} = hits[0].object.userData;
+    onSquareSelect(r,c);
+  }
+
+  function onSquareSelect(r,c){
+    const p=state.board[r][c];
+
+    if(selected){
+      const move = legalForSelected.find(m=>m.tr===r && m.tc===c);
+      if(move){
+        executePlayerMove(move);
+        return;
+      }
+    }
+    if(p && color(p)==='w'){
+      selected={r,c};
+      const all = pseudoMoves(state,r,c);
+      legalForSelected = all.filter(m=>{
+        const {state:ns}=applyMove(state,m);
+        return !isInCheck(ns,'w');
+      });
+      updateHighlights();
+    } else {
+      clearSelection();
+      updateHighlights();
+    }
+  }
+
+  function stopCurse(){
+    if(curseTimerHandle){ clearInterval(curseTimerHandle); curseTimerHandle=null; }
+    curseActive=false;
+    curseOverlay.classList.remove('show');
+  }
+
+  function executePlayerMove(move, forced){
+    stopCurse();
+    const fromP = state.board[move.fr][move.fc];
+    const {state:ns, captured} = applyMove(state, move);
+    state = ns;
+    clearSelection();
+    whiteMoveCount++;
+
+    if(forced){
+      log(`Move ${whiteMoveCount}: A soldier's mind snaps — it lurches on its own, ${squareName(move.fr,move.fc)} to ${squareName(move.tr,move.tc)}.`, 'curse');
+    } else {
+      log(`Move ${whiteMoveCount}: ${WHITE_NAME[ptype(fromP)]} advances, ${squareName(move.fr,move.fc)} to ${squareName(move.tr,move.tc)}.`);
+    }
+
+    if(captured){
+      capturedBlack.push(captured);
+      souls++;
+      log(`${BLACK_NAME[ptype(captured)]} is destroyed. ${FLAVOR_CAPTURE[Math.floor(Math.random()*FLAVOR_CAPTURE.length)]}`, 'flavor');
+    }
+    if(move.flag==='promotion'){
+      log(`${WHITE_NAME['P']} is battle-forged into an ${WHITE_NAME['Q']}!`);
+    }
+
+    updateSideUI();
+    renderBoard();
+
+    const status = gameStatus(state,'b');
+    if(status==='checkmate'){ return endGame('win'); }
+    if(status==='stalemate'){ return endGame('draw'); }
+
+    setStatus(`<b>Cthulhu</b> stirs and considers his move...`);
+    aiThinking = true;
+    setTimeout(takeBlackTurn, 550);
+  }
+
+  function squareName(r,c){
+    const files='abcdefgh';
+    return files[c] + (8-r);
+  }
+
+  function takeBlackTurn(){
+    if(gameOver) return;
+
+    if(!bookOfDeathUsed && capturedBlack.length>0 && blackMoveCount>=2){
+      performBookOfDeath();
+      return;
+    }
+
+    const timeBudget = Math.min(2600, 900 + souls*150);
+    const move = pickAIMove(state, timeBudget);
+    if(!move){ aiThinking=false; return; }
+    const fromP = state.board[move.fr][move.fc];
+    const {state:ns, captured} = applyMove(state, move);
+    state = ns;
+    blackMoveCount++;
+
+    log(`Cthulhu answers: ${BLACK_NAME[ptype(fromP)]}, ${squareName(move.fr,move.fc)} to ${squareName(move.tr,move.tc)}.`);
+    if(captured){
+      capturedWhite.push(captured);
+      souls++;
+      log(`${WHITE_NAME[ptype(captured)]} falls, soul and all. ${FLAVOR_CAPTURE[Math.floor(Math.random()*FLAVOR_CAPTURE.length)]}`, 'flavor');
+    }
+    if(move.flag==='promotion'){
+      log(`A ${BLACK_NAME['P']} rises reborn as a ${BLACK_NAME['Q']}!`);
+    }
+
+    finishBlackTurn();
+  }
+
+  function performBookOfDeath(){
+    bookOfDeathUsed = true;
+    // pick the most valuable fallen black piece (never K)
+    let best=null, bestIdx=-1, bestVal=-1;
+    capturedBlack.forEach((p,i)=>{
+      const v=PIECE_VALUE[ptype(p)]||0;
+      if(v>bestVal){ bestVal=v; best=p; bestIdx=i; }
+    });
+    if(!best){ blackMoveCount++; finishBlackTurn(); return; }
+
+    // find an empty square, preferring black home rows
+    let spot=null;
+    for(const row of [0,1,2,3,4,5,6,7]){
+      for(let c=0;c<8;c++){
+        if(!state.board[row][c]){ spot={r:row,c}; break; }
+      }
+      if(spot) break;
+    }
+    if(!spot){ blackMoveCount++; finishBlackTurn(); return; }
+
+    capturedBlack.splice(bestIdx,1);
+    state.board[spot.r][spot.c] = 'bS';
+    blackMoveCount++;
+
+    log(`Cthulhu opens the BOOK OF DEATH. Pages of rotten flesh turn themselves...`, 'book');
+    log(`${BLACK_NAME[ptype(best)]} claws back from oblivion as a Super-Pawn at ${squareName(spot.r,spot.c)}!`, 'book');
+
+    finishBlackTurn();
+  }
+
+  function finishBlackTurn(){
+    updateSideUI();
+    renderBoard();
+    const status = gameStatus(state,'w');
+    if(status==='checkmate'){ return endGame('loss'); }
+    if(status==='stalemate'){ return endGame('draw'); }
+
+    aiThinking=false;
+    const nextMoveNumber = whiteMoveCount+1;
+    if(nextMoveNumber % 5 === 0){
+      startCurse();
+    } else {
+      setStatus(`Your move, <b>Dictator</b>. Command your soldiers.`);
+    }
+  }
+
+  function startCurse(){
+    curseActive=true;
+    curseSecondsLeft=10;
+    curseTimerEl.textContent=curseSecondsLeft;
+    curseOverlay.classList.add('show');
+    setStatus(`<b>Mind Pressure!</b> Move within 10 seconds or a soldier turns against you.`);
+    log(`Turn ${whiteMoveCount+1}: Cthulhu whispers a madness curse into your ranks...`, 'curse');
+    curseTimerHandle = setInterval(()=>{
+      curseSecondsLeft--;
+      curseTimerEl.textContent = Math.max(curseSecondsLeft,0);
+      if(curseSecondsLeft<=0){
+        clearInterval(curseTimerHandle); curseTimerHandle=null;
+        curseOverlay.classList.remove('show');
+        curseActive=false;
+        forceRandomPlayerMove();
+      }
+    },1000);
+  }
+
+  function forceRandomPlayerMove(){
+    const moves = allLegalMoves(state,'w');
+    if(moves.length===0) return; // will be caught by status check elsewhere
+    const move = moves[Math.floor(Math.random()*moves.length)];
+    executePlayerMove(move, true);
+  }
+
+  function endGame(result){
+    gameOver=true;
+    stopCurse();
+    const titleEl=document.getElementById('endTitle');
+    const subEl=document.getElementById('endSub');
+    titleEl.className='end-title';
+    if(result==='loss'){
+      titleEl.classList.add('loss');
+      titleEl.textContent='Your Mind Belongs to Cthulhu';
+      subEl.textContent='The Iron Dictator falls, and the Great Dreamer reaches into the wreckage of your thoughts. R\'lyeh rises. The board goes dark.';
+      log('CHECKMATE. Your King has fallen. Your mind belongs to Cthulhu now.', 'book');
+    } else if(result==='win'){
+      titleEl.classList.add('win');
+      titleEl.textContent='The Dreamer Sleeps Again';
+      subEl.textContent='Cthulhu\'s King is broken. The Dead Legion crumbles to bone and silence. The Last Free Men hold the obsidian board — for now.';
+      log('CHECKMATE. Cthulhu is defeated. The dreamer sleeps again.', 'book');
+    } else {
+      titleEl.classList.add('draw');
+      titleEl.textContent='The Ritual Stalls';
+      subEl.textContent='No path remains for either side. The board holds its breath in stalemate, neither man nor monster claiming the other.';
+      log('STALEMATE. The ritual stalls, unresolved.', 'book');
+    }
+    document.getElementById('endOverlay').classList.add('show');
+    setStatus('The game has ended.');
+  }
+
+  function restart(){
+    state = newState();
+    selected=null; legalForSelected=[];
+    whiteMoveCount=0; blackMoveCount=0; souls=0;
+    bookOfDeathUsed=false; capturedBlack=[]; capturedWhite=[];
+    gameOver=false; aiThinking=false;
+    stopCurse();
+    logEl.innerHTML='';
+    document.getElementById('endOverlay').classList.remove('show');
+    updateSideUI();
+    renderBoard();
+    setStatus('The board resets. Obsidian gleams. Command your soldiers, Dictator.');
+    log('A new ritual begins. The Last Free Men take the field once more.');
+  }
+
+  document.getElementById('restartBtn').addEventListener('click', restart);
+  document.getElementById('endRestartBtn').addEventListener('click', restart);
+  document.getElementById('rulesToggle').addEventListener('click', function(){
+    const p=document.getElementById('rulesPanel');
+    const showing = p.classList.toggle('show');
+    this.textContent = showing ? '— hide the Totalitarian Rules —' : '— show the Totalitarian Rules —';
+  });
+
+  initThree();
+  updateSideUI();
+  renderBoard();
+  log('The obsidian board is set. Cthulhu waits beneath it, dreaming.');
+})();
+}
+</script>
+<script src="../../arcade-home.js"></script></body>
+</html>

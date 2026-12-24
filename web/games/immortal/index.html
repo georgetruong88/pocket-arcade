@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Immortal Ascension · 凌霄问道</title>
+<style>
+  :root { --ink:#e9e4d4; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { height:100%; background:#0a0a12; overflow:hidden;
+    font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif; color:var(--ink); }
+  #wrap { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; }
+  canvas { background:#11131f; image-rendering:pixelated;
+    box-shadow:0 0 60px rgba(90,140,255,.15), 0 0 2px #000; max-width:100vw; max-height:100vh; }
+  #hint { position:fixed; bottom:8px; left:50%; transform:translateX(-50%);
+    font-size:12px; letter-spacing:1px; color:#6b7291; opacity:.8; user-select:none; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c" width="960" height="540"></canvas></div>
+<div id="hint">move: A/D · ← → &nbsp;|&nbsp; jump / cloud-step: W / Space (double) &nbsp;|&nbsp; sword: J &nbsp;|&nbsp; flying-sword qi: K &nbsp;|&nbsp; dash: Shift &nbsp;|&nbsp; pause: P &nbsp;|&nbsp; mute: M</div>
+<script>
+"use strict";
+// ========================================================================
+//  IMMORTAL ASCENSION  (凌霄问道)
+//  A xianxia reskin of the classic "zero-to-hero" action platformer.
+//  The hero Ling Xiao, heaven-born but robbed of his immortal essence,
+//  must cultivate through the realms and defeat the Demon Lord to ascend.
+//  Single file, vanilla JS, procedural art. Vibe-coded with love.
+// ========================================================================
+
+const cv = document.getElementById("c");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+ctx.imageSmoothingEnabled = false;
+
+// ---- input -------------------------------------------------------------
+const keys = {};
+const pressed = {};
+addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (!keys[k]) pressed[k] = true;
+  keys[k] = true;
+  if ([" ","arrowleft","arrowright","arrowup","arrowdown"].includes(k)) e.preventDefault();
+});
+addEventListener("keyup", e => { keys[e.key.toLowerCase()] = false; });
+const down = (...ks) => ks.some(k => keys[k]);
+const tap  = (...ks) => ks.some(k => pressed[k]);
+
+// ---- small helpers -----------------------------------------------------
+const clamp = (v,a,b) => v<a?a:v>b?b:v;
+const lerp  = (a,b,t) => a+(b-a)*t;
+const rnd   = (a,b) => a + Math.random()*(b-a);
+const aabb  = (a,b) => a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y;
+let shake = 0, time = 0;
+
+// ========================================================================
+//  AUDIO — procedural WebAudio (no external files)
+//  SFX synthesized on the fly; an ambient drone + pentatonic (guzheng-ish)
+//  melody for the xianxia mood. Must be unlocked by a user gesture.
+// ========================================================================
+const Audio = {
+  ctx:null, master:null, muted:false, started:false, nextNote:0, scaleI:0,
+  // pentatonic scale (C minor pentatonic-ish), pleasant and "eastern"
+  scale:[261.63, 311.13, 349.23, 392.00, 466.16, 523.25, 622.25],
+  init(){
+    if(this.ctx) return;
+    try { this.ctx = new (window.AudioContext||window.webkitAudioContext)(); }
+    catch(e){ return; }
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.muted?0:0.5;
+    this.master.connect(this.ctx.destination);
+    // ambient drone bed
+    const drone = this.ctx.createGain(); drone.gain.value = 0.06; drone.connect(this.master);
+    for(const f of [65.41, 98.0]){ // low fifth
+      const o=this.ctx.createOscillator(); o.type="sawtooth"; o.frequency.value=f;
+      const lp=this.ctx.createBiquadFilter(); lp.type="lowpass"; lp.frequency.value=300;
+      const lfo=this.ctx.createOscillator(); lfo.frequency.value=0.07;
+      const lg=this.ctx.createGain(); lg.gain.value=40; lfo.connect(lg); lg.connect(lp.frequency);
+      o.connect(lp); lp.connect(drone); o.start(); lfo.start();
+    }
+    // feedback delay for plucks (sense of space)
+    this.delay = this.ctx.createDelay(); this.delay.delayTime.value=0.33;
+    this.fb = this.ctx.createGain(); this.fb.gain.value=0.33;
+    this.delay.connect(this.fb); this.fb.connect(this.delay); this.delay.connect(this.master);
+    this.started = true;
+  },
+  resume(){ if(this.ctx && this.ctx.state==="suspended") this.ctx.resume(); },
+  toggleMute(){ this.muted=!this.muted; if(this.master) this.master.gain.value=this.muted?0:0.5; },
+  // one plucked note (guzheng-ish): fast attack, long-ish decay, into delay
+  pluck(f, t, g=0.18){
+    if(!this.ctx) return;
+    const o=this.ctx.createOscillator(); o.type="triangle"; o.frequency.value=f;
+    const o2=this.ctx.createOscillator(); o2.type="sine"; o2.frequency.value=f*2;
+    const env=this.ctx.createGain(); env.gain.setValueAtTime(0,t);
+    env.gain.linearRampToValueAtTime(g,t+0.01);
+    env.gain.exponentialRampToValueAtTime(0.0001,t+1.1);
+    const g2=this.ctx.createGain(); g2.gain.value=0.3; o2.connect(g2);
+    o.connect(env); g2.connect(env); env.connect(this.master); env.connect(this.delay);
+    o.start(t); o2.start(t); o.stop(t+1.2); o2.stop(t+1.2);
+  },
+  // schedule ambient melody; call each frame
+  tick(){
+    if(!this.ctx || !this.started) return;
+    const now=this.ctx.currentTime;
+    if(now>=this.nextNote){
+      // wander up/down the pentatonic scale
+      this.scaleI = clamp(this.scaleI + (Math.random()<0.5?-1:1)*(Math.random()<0.3?2:1), 0, this.scale.length-1);
+      if(Math.random()<0.85) this.pluck(this.scale[this.scaleI], now, 0.14);
+      this.nextNote = now + (Math.random()<0.3?0.9:0.45);
+    }
+  },
+  // generic SFX synth
+  blip(type, f0, f1, dur, vol, wave){
+    if(!this.ctx || this.muted) return;
+    const t=this.ctx.currentTime;
+    const o=this.ctx.createOscillator(); o.type=wave||"square"; o.frequency.setValueAtTime(f0,t);
+    if(f1) o.frequency.exponentialRampToValueAtTime(Math.max(1,f1), t+dur);
+    const env=this.ctx.createGain(); env.gain.setValueAtTime(vol||0.2,t);
+    env.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    o.connect(env); env.connect(this.master); o.start(t); o.stop(t+dur+0.02);
+  },
+  noise(dur, vol, cutoff){
+    if(!this.ctx || this.muted) return;
+    const t=this.ctx.currentTime, n=this.ctx.sampleRate*dur;
+    const buf=this.ctx.createBuffer(1,n,this.ctx.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<n;i++) d[i]=(Math.random()*2-1)*(1-i/n);
+    const src=this.ctx.createBufferSource(); src.buffer=buf;
+    const bp=this.ctx.createBiquadFilter(); bp.type="bandpass"; bp.frequency.value=cutoff||800;
+    const env=this.ctx.createGain(); env.gain.value=vol||0.25;
+    src.connect(bp); bp.connect(env); env.connect(this.master); src.start(t);
+  },
+  sfx(name){
+    switch(name){
+      case "jump":   this.blip("",420,640,0.12,0.14,"square"); break;
+      case "cloud":  this.blip("",520,900,0.18,0.12,"sine"); break;
+      case "sword":  this.noise(0.12,0.2,1600); this.blip("",900,300,0.1,0.08,"sawtooth"); break;
+      case "fsword": this.blip("",700,1400,0.18,0.12,"sawtooth"); break;
+      case "hit":    this.noise(0.08,0.18,2200); break;
+      case "enemy":  this.blip("",200,60,0.25,0.22,"square"); this.noise(0.2,0.2,500); break;
+      case "hurt":   this.blip("",300,80,0.25,0.25,"sawtooth"); break;
+      case "dash":   this.blip("",600,1000,0.12,0.1,"sine"); break;
+      case "orb":    this.blip("",700,1000,0.08,0.09,"sine"); break;
+      case "break":  [0,0.09,0.18,0.3].forEach((d,i)=>setTimeout(()=>this.pluck(this.scale[i+2]*2,this.ctx.currentTime,0.22),d*1000)); break;
+      case "boss":   this.blip("",110,55,0.6,0.3,"sawtooth"); this.noise(0.5,0.2,200); break;
+      case "bosshit":this.noise(0.09,0.22,1200); this.blip("",260,120,0.12,0.12,"square"); break;
+      case "win":    [0,0.15,0.3,0.45,0.65].forEach((d,i)=>setTimeout(()=>this.pluck(this.scale[Math.min(i+1,6)]*2,this.ctx.currentTime,0.25),d*1000)); break;
+    }
+  }
+};
+const S = n => Audio.sfx(n);
+let paused = false;
+
+// ========================================================================
+//  CULTIVATION REALMS  (炼气 -> 飞升)
+// ========================================================================
+const REALMS = [
+  { cn:"炼气",  py:"Qi Condensation",   hp:100, dmg:14 },
+  { cn:"筑基",  py:"Foundation",        hp:140, dmg:18 },
+  { cn:"金丹",  py:"Golden Core",       hp:190, dmg:24 },
+  { cn:"元婴",  py:"Nascent Soul",      hp:250, dmg:32 },
+  { cn:"化神",  py:"Spirit Severing",   hp:320, dmg:42 },
+  { cn:"飞升",  py:"Immortal Ascension",hp:420, dmg:58 },
+];
+const ESSENCE_PER_REALM = 100; // spirit energy to break through
+
+// ========================================================================
+//  WORLD / LEVEL
+// ========================================================================
+const GRAV = 0.62;
+const LEVEL_W = 7200;
+const DEATH_Y = H + 240;            // demonic fire sea below
+const BOSS_X  = 6200;               // boss arena gate
+
+// platforms: {x,y,w,h}
+const plats = [];
+function ground(x, w, y=H-60){ plats.push({x,y,w,h:H-y+300}); }
+function ledge(x,y,w){ plats.push({x,y,w,h:22}); }
+
+// -- build the path to the heavens --------------------------------------
+ground(0, 900);
+ground(1050, 420);                  // gap 1 (fire)
+ledge(1160, H-190, 150);
+ground(1620, 520);
+ledge(1760, H-200, 130);
+ledge(1980, H-300, 130);
+ground(2320, 460);
+ledge(2500, H-200, 120);
+ledge(2740, H-320, 120);
+ledge(2980, H-220, 120);
+ground(3300, 520);
+ledge(3520, H-210, 120);
+ledge(3760, H-330, 120);
+ledge(4000, H-230, 150);
+ground(4340, 560);
+ledge(4560, H-200, 110);
+ledge(4800, H-320, 110);
+ledge(5040, H-430, 120);
+ground(5380, 520);
+ledge(5600, H-220, 130);
+ledge(5860, H-330, 130);
+ground(6080, 220);                  // approach to gate
+ground(BOSS_X-40, 1080);            // boss arena floor
+
+// hazards: contact fire talismans on some ledges
+const hazards = [
+  {x:2360,y:H-90,w:120,h:30}, {x:3380,y:H-90,w:120,h:30},
+  {x:4420,y:H-90,w:140,h:30}, {x:5440,y:H-90,w:120,h:30},
+];
+
+// checkpoint shrines (洞天) — activate on touch, set respawn + heal
+const shrines = [
+  {x:1760, y:H-60, on:false}, {x:3360, y:H-60, on:false},
+  {x:4380, y:H-60, on:false}, {x:5420, y:H-60, on:false},
+  {x:6120, y:H-60, on:false},
+];
+
+// spirit lanterns (pure decoration / parallax life)
+const lanterns = [];
+for(let i=0;i<40;i++) lanterns.push({x:rnd(0,LEVEL_W),y:rnd(40,H-160),r:rnd(2,5),p:rnd(0,7)});
+
+// parallax mountain silhouettes
+function mountains(seed, baseY, col, amp){
+  const pts=[]; let x=-200;
+  let h=baseY; const r=mulberry(seed);
+  while(x<LEVEL_W+400){ h=clamp(h+(r()-.5)*amp, baseY-120, baseY+40); pts.push([x,h]); x+=rnd(90,180); }
+  return {pts,col,baseY};
+}
+function mulberry(a){ return function(){ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+const ridgeFar  = mountains(7,  H-180, "#1b2140", 90);
+const ridgeMid  = mountains(19, H-120, "#232a52", 120);
+const ridgeNear = mountains(42, H-80,  "#2d376b", 150);
+
+// ========================================================================
+//  ENTITIES
+// ========================================================================
+const enemies = [];
+const projectiles = [];   // both sides; .foe flags owner
+const particles = [];
+const orbs = [];          // spirit energy pickups
+const floats = [];        // floating text
+
+function spawnBeast(x, groundY, range){ // demonic beast: patrols, melee
+  enemies.push({type:"beast",x,y:groundY-46,w:44,h:46,vx:0,vy:0,hp:40,maxhp:40,
+    dir:-1,home:x,range:range||110,hurt:0,anim:rnd(0,9),groundY});
+}
+function spawnWisp(x,y){ // corrupt cultivator spirit: hovers, shoots bolts
+  enemies.push({type:"wisp",x,y,w:38,h:40,vx:0,vy:0,hp:30,maxhp:30,
+    dir:-1,cd:rnd(40,90),hurt:0,anim:rnd(0,9),baseY:y,t:rnd(0,7)});
+}
+
+// enemy placement along the trial road
+spawnBeast(640, H-60, 150);
+spawnBeast(1700, H-60, 180); spawnWisp(1990, H-360);
+spawnBeast(2400, H-60, 160); spawnWisp(2760, H-380);
+spawnBeast(3420, H-60, 180); spawnWisp(3780, H-390); spawnBeast(3380,H-60,120);
+spawnWisp(4040, H-300); spawnBeast(4460, H-60, 200); spawnWisp(4820, H-380);
+spawnBeast(5460, H-60, 180); spawnWisp(5620, H-280); spawnWisp(5880, H-390);
+
+// ---- the player (Ling Xiao) -------------------------------------------
+const P = {
+  x:90, y:H-120, w:34, h:48, vx:0, vy:0, dir:1,
+  onGround:false, jumps:0, coyote:0, jumpBuf:0,
+  realm:0, hp:REALMS[0].hp, maxhp:REALMS[0].hp,
+  qi:100, maxqi:100, essence:0,
+  atk:0, atkCd:0, hitSet:null,
+  dashCd:0, dash:0, inv:0, hurtFlash:0, anim:0, safeX:90, safeY:H-120, cpX:90, cpY:H-120,
+};
+function realm(){ return REALMS[P.realm]; }
+
+function breakthrough(){
+  if(P.realm>=REALMS.length-2) return; // last realm reserved for ascension
+  P.essence -= ESSENCE_PER_REALM;
+  P.realm++;
+  P.maxhp = realm().hp; P.hp = P.maxhp;
+  P.maxqi += 20; P.qi = P.maxqi;
+  floatText(`突破! ${realm().cn} · ${realm().py}`, P.x, P.y-40, "#ffd56b", 150);
+  for(let i=0;i<60;i++) particles.push({x:P.x+P.w/2,y:P.y+P.h/2,
+    vx:rnd(-6,6),vy:rnd(-9,2),life:rnd(30,70),col:"#ffe08a",r:rnd(2,4),g:0.2});
+  shake = 14; ascendRing = 40; S("break");
+}
+let ascendRing = 0;
+
+function floatText(t,x,y,col,life){ floats.push({t,x,y,col,life:life||60,age:0}); }
+
+// ========================================================================
+//  BOSS — the Demon Lord who stole the hero's essence
+// ========================================================================
+let boss = null, bossIntro = 0, bossDefeated = false;
+function spawnBoss(){
+  boss = { x:BOSS_X+520, y:H-60-150, w:120, h:150, vx:0, vy:0,
+    hp:900, maxhp:900, phase:1, dir:-1, state:"idle", t:0, cd:90, hurt:0,
+    groundY:H-60, slamCd:260 };
+  bossIntro = 180; shake = 10; S("boss");
+}
+
+// ========================================================================
+//  CAMERA + STATE
+// ========================================================================
+let camX = 0;
+let mode = "title";   // title | play | win | dead
+let dialogue = null;
+const PROLOGUE = [
+  "凌霄问道 — THE ASCENSION OF LING XIAO",
+  "",
+  "Born beneath a falling star, you carried the essence of an immortal.",
+  "On your first night the Demon Lord Hei Sha stole that essence away,",
+  "and you fell, mortal, into the dust of the lower realm.",
+  "",
+  "An old master found you and taught you the sword and the Dao.",
+  "Now the road to the Heavenly Court lies open — if you can walk it.",
+  "",
+  "Slay the demons. Gather spirit energy. Break through the realms.",
+  "Reclaim what was stolen, and ASCEND.",
+  "",
+  "— press  ENTER  to begin —",
+];
+// the old sect elder frames the quest (the mentor beat)
+const INTRO = [
+  ["师尊 Elder Yun", "Ling Xiao, you wake at last. For sixteen years I have taught you the sword."],
+  ["师尊 Elder Yun", "The night you were found, the Demon Lord Hei Sha tore the immortal essence from your heart."],
+  ["师尊 Elder Yun", "Gather spirit energy from the demons you fell. It will carry you through the realms."],
+  ["师尊 Elder Yun", "Break through — 炼气, 筑基, 金丹, and beyond — until you can face him."],
+  ["师尊 Elder Yun", "The road ahead climbs to the Heavenly Court itself. Walk it, child. Ascend."],
+];
+let introI = -1;
+
+// ========================================================================
+//  UPDATE
+// ========================================================================
+function collideX(e){
+  for(const p of plats){
+    if(aabb(e,p)){
+      if(e.vx>0) e.x = p.x - e.w; else if(e.vx<0) e.x = p.x + p.w;
+      e.vx = 0;
+    }
+  }
+}
+function collideY(e){
+  e.onGround = false;
+  for(const p of plats){
+    if(aabb(e,p)){
+      if(e.vy>0){ e.y = p.y - e.h; e.onGround = true; }
+      else if(e.vy<0){ e.y = p.y + p.h; }
+      e.vy = 0;
+    }
+  }
+}
+
+function update(){
+  time++;
+  if(shake>0) shake*=0.86, shake<0.3&&(shake=0);
+  if(ascendRing>0) ascendRing--;
+
+  if(mode==="title"){ if(tap("enter"," ")){ Audio.init(); Audio.resume(); mode="play"; introI=0; } flush(); return; }
+  if(mode==="win" || mode==="dead"){ if(tap("enter")){ location.reload(); } flush(); return; }
+
+  // pause / mute
+  if(tap("m")) Audio.toggleMute();
+  if(tap("p")){ paused=!paused; Audio.resume(); }
+  if(paused){ flush(); return; }
+
+  // mentor intro dialogue
+  if(introI>=0){
+    if(tap("enter"," ","j")){ introI++; S("orb"); if(introI>=INTRO.length) introI=-1; }
+    flush(); return;
+  }
+
+  // ---------- PLAYER ----------
+  const spd = 3.4, run = down("shift")&&P.dash<=0 ? 1.18 : 1;
+  let move = (down("d","arrowright")?1:0) - (down("a","arrowleft")?1:0);
+
+  if(P.dash>0){ P.dash--; P.vx = P.dir*11; P.inv=Math.max(P.inv,3);
+    particles.push({x:P.x+P.w/2,y:P.y+P.h/2,vx:rnd(-1,1),vy:rnd(-1,1),life:16,col:"#8fd0ff",r:3,g:0}); }
+  else {
+    if(move) P.dir = move;
+    P.vx = lerp(P.vx, move*spd*run, P.onGround?0.3:0.14);
+  }
+  if(tap("shift") && P.dashCd<=0 && move!==0){ P.dash=10; P.dashCd=42; shake=4; S("dash"); }
+  if(P.dashCd>0) P.dashCd--;
+
+  // jump + cloud-step (double jump)
+  if(P.onGround){ P.jumps=2; P.coyote=6; } else if(P.coyote>0) P.coyote--;
+  if(tap("w","arrowup"," ")) P.jumpBuf=8;
+  if(P.jumpBuf>0) P.jumpBuf--;
+  if(P.jumpBuf>0 && (P.coyote>0 || P.jumps>0)){
+    P.vy=-11.6; P.jumpBuf=0; P.coyote=0;
+    if(!(P.onGround)) { P.jumps--; S("cloud"); // air = cloud-step
+      for(let i=0;i<10;i++) particles.push({x:P.x+P.w/2,y:P.y+P.h,vx:rnd(-3,3),vy:rnd(0,3),life:22,col:"#bfe6ff",r:rnd(1,3),g:0.05});
+    } else { P.jumps--; S("jump"); }
+  }
+  if(!down("w","arrowup"," ") && P.vy<-4) P.vy = -4; // variable height
+
+  P.vy += GRAV; P.vy = Math.min(P.vy, 16);
+  P.x += P.vx; collideX(P);
+  P.y += P.vy; collideY(P);
+  P.x = clamp(P.x, 0, LEVEL_W-P.w);
+  if(P.onGround && P.vx===0 && move===0 && !hazardHit(P)){ P.safeX=P.x; P.safeY=P.y; }
+
+  // sword attack
+  if(P.atkCd>0) P.atkCd--;
+  if(tap("j") && P.atkCd<=0){ P.atk=12; P.atkCd=22; P.hitSet=new Set(); shake=3; S("sword"); }
+  if(P.atk>0){ P.atk--;
+    const reach = {x: P.dir>0?P.x+P.w-6:P.x-44+6, y:P.y+6, w:50, h:40};
+    for(const e of enemies) if(!P.hitSet.has(e) && aabb(reach,e)){ hitEnemy(e, realm().dmg, P.dir*5); P.hitSet.add(e); }
+    if(boss && !bossIntro && !P.hitSet.has(boss) && aabb(reach,boss)){ hitBoss(realm().dmg); P.hitSet.add(boss); }
+  }
+  // flying sword (qi projectile)
+  if(tap("k") && P.qi>=25){ P.qi-=25;
+    projectiles.push({x:P.x+P.w/2,y:P.y+P.h/2-4,vx:P.dir*10,vy:0,w:26,h:8,dir:P.dir,life:90,foe:false,dmg:realm().dmg*1.1});
+    shake=4; S("fsword"); }
+  P.qi = Math.min(P.maxqi, P.qi + 0.22);
+
+  // hazards + fire sea
+  if(hazardHit(P)) damagePlayer(0.9, Math.sign(P.x-(hazardCenter)||1)*4, true);
+  if(P.y>DEATH_Y){ damagePlayer(30, 0, false); P.x=P.cpX; P.y=P.cpY-10; P.vy=0; P.vx=0; }
+
+  // checkpoint shrines
+  for(const sh of shrines){
+    if(!sh.on && Math.abs((P.x+P.w/2)-sh.x)<40 && Math.abs(P.y+P.h-sh.y)<70){
+      sh.on=true; P.cpX=sh.x-P.w/2; P.cpY=sh.y; P.hp=Math.min(P.maxhp,P.hp+P.maxhp*0.25);
+      floatText("洞天福地 · Checkpoint", sh.x, sh.y-70, "#8fe6ff", 110); S("break"); shake=6;
+      for(let i=0;i<30;i++) particles.push({x:sh.x,y:sh.y-20,vx:rnd(-4,4),vy:rnd(-7,-1),life:rnd(20,45),col:"#8fe6ff",r:rnd(2,4),g:0.12});
+    }
+  }
+
+  if(P.inv>0) P.inv--;
+  if(P.hurtFlash>0) P.hurtFlash--;
+  P.anim += Math.abs(P.vx)>0.4 ? 0.3 : 0.08;
+
+  // breakthrough on enough essence
+  if(P.essence>=ESSENCE_PER_REALM && P.realm<REALMS.length-2) breakthrough();
+
+  // boss gate
+  if(!boss && !bossDefeated && P.x>BOSS_X-120) spawnBoss();
+
+  // ---------- CAMERA ----------
+  const target = clamp(P.x - W*0.42, 0, LEVEL_W - W);
+  camX = lerp(camX, target, 0.12);
+
+  // ---------- ENEMIES ----------
+  for(const e of enemies){
+    if(e.hurt>0) e.hurt--;
+    e.anim += 0.2;
+    if(e.type==="beast"){
+      e.vy += GRAV; e.vy=Math.min(e.vy,16);
+      // patrol around home
+      if(e.x < e.home - e.range) e.dir=1; if(e.x > e.home + e.range) e.dir=-1;
+      // aggro toward player if near
+      const near = Math.abs(P.x-e.x)<260 && Math.abs(P.y-e.y)<120;
+      e.vx = (near ? Math.sign(P.x-e.x)*2.3 : e.dir*1.3);
+      e.dir = Math.sign(e.vx)||e.dir;
+      e.x+=e.vx; collideX(e); e.y+=e.vy; collideY(e);
+      if(aabb(P,e)) damagePlayer(0.5, Math.sign(P.x-e.x)*5, true);
+    } else { // wisp
+      e.t+=0.05; e.y = e.baseY + Math.sin(e.t)*26;
+      e.dir = Math.sign(P.x-e.x)||e.dir;
+      if(e.cd>0) e.cd--;
+      if(e.cd<=0 && Math.abs(P.x-e.x)<440){
+        e.cd=rnd(70,120);
+        const dx=P.x-e.x, dy=P.y-e.y, d=Math.hypot(dx,dy)||1;
+        projectiles.push({x:e.x+e.w/2,y:e.y+e.h/2,vx:dx/d*4.2,vy:dy/d*4.2,w:12,h:12,life:150,foe:true,dmg:10});
+      }
+      if(aabb(P,e)) damagePlayer(0.4, Math.sign(P.x-e.x)*4, true);
+    }
+    if(e.hp<=0){ killEnemy(e); }
+  }
+  for(let i=enemies.length-1;i>=0;i--) if(enemies[i].dead) enemies.splice(i,1);
+
+  // ---------- BOSS ----------
+  if(boss) updateBoss();
+
+  // ---------- PROJECTILES ----------
+  for(const b of projectiles){
+    b.x+=b.vx; b.y+=b.vy; b.life--;
+    if(b.foe){ if(P.inv<=0 && aabb(b, P)){ damagePlayer(b.dmg, b.vx*0.6, false); b.life=0;
+        for(let i=0;i<8;i++) particles.push({x:b.x,y:b.y,vx:rnd(-3,3),vy:rnd(-3,3),life:16,col:"#c76bff",r:2,g:0}); } }
+    else {
+      for(const e of enemies) if(aabb(b,e)){ hitEnemy(e, b.dmg, b.vx*0.5); b.life=0; }
+      if(boss && !bossIntro && aabb(b,boss)){ hitBoss(b.dmg); b.life=0; }
+    }
+    // hit terrain
+    if(b.life>0) for(const p of plats) if(aabb(b,p)){ b.life=0; break; }
+    if(b.life<=0) for(let i=0;i<6;i++) particles.push({x:b.x,y:b.y,vx:rnd(-2,2),vy:rnd(-2,2),life:14,col:b.foe?"#c76bff":"#8fd0ff",r:2,g:0});
+  }
+  for(let i=projectiles.length-1;i>=0;i--) if(projectiles[i].life<=0) projectiles.splice(i,1);
+
+  // ---------- ORBS ----------
+  for(const o of orbs){
+    o.t=(o.t||0)+0.1;
+    const dx=P.x+P.w/2-o.x, dy=P.y+P.h/2-o.y, d=Math.hypot(dx,dy);
+    if(d<160){ o.x+=dx/d*4; o.y+=dy/d*4; }
+    else { o.y += Math.sin(o.t)*0.3; }
+    if(d<22){ o.got=true; P.essence+=o.val; P.qi=Math.min(P.maxqi,P.qi+6);
+      floatText("+"+o.val+" 灵气", o.x, o.y, "#9be8a0", 40); S("orb"); }
+  }
+  for(let i=orbs.length-1;i>=0;i--) if(orbs[i].got) orbs.splice(i,1);
+
+  // ---------- PARTICLES / FLOATS ----------
+  for(const pt of particles){ pt.x+=pt.vx; pt.y+=pt.vy; pt.vy+=pt.g||0; pt.life--; }
+  for(let i=particles.length-1;i>=0;i--) if(particles[i].life<=0) particles.splice(i,1);
+  for(const f of floats){ f.age++; f.y-=0.5; }
+  for(let i=floats.length-1;i>=0;i--) if(floats[i].age>floats[i].life) floats.splice(i,1);
+
+  if(P.hp<=0) mode="dead";
+  flush();
+}
+function flush(){ for(const k in pressed) pressed[k]=false; }
+
+let hazardCenter = 0;
+function hazardHit(e){ for(const hz of hazards){ if(aabb(e,hz)){ hazardCenter=hz.x+hz.w/2; return true; } } return false; }
+
+function damagePlayer(dmg, kb, minor){
+  if(P.inv>0 && !minor) return;
+  if(P.inv>0 && minor) return;
+  P.hp -= dmg; P.vx = kb; if(dmg>=4) P.vy=-5;
+  P.inv = minor?10:36; P.hurtFlash=10; shake=Math.max(shake, dmg>=6?10:5);
+  if(dmg>=4){ floatText("-"+Math.round(dmg), P.x, P.y-10, "#ff6b6b", 40); S("hurt"); }
+}
+function hitEnemy(e, dmg, kb){
+  e.hp-=dmg; e.hurt=8; e.vx=kb; if(e.type==="beast") e.vy=-3; S("hit");
+  floatText("-"+Math.round(dmg), e.x+e.w/2, e.y-6, "#ffe08a", 30);
+  for(let i=0;i<8;i++) particles.push({x:e.x+e.w/2,y:e.y+e.h/2,vx:rnd(-4,4),vy:rnd(-5,1),life:rnd(12,24),col:"#ff9a4a",r:rnd(1,3),g:0.2});
+}
+function killEnemy(e){
+  e.dead=true; shake=Math.max(shake,5); S("enemy");
+  for(let i=0;i<18;i++) particles.push({x:e.x+e.w/2,y:e.y+e.h/2,vx:rnd(-6,6),vy:rnd(-7,2),life:rnd(18,40),col:"#7a4bff",r:rnd(2,4),g:0.18});
+  const n = e.type==="beast"?3:2;
+  for(let i=0;i<n;i++) orbs.push({x:e.x+e.w/2+rnd(-10,10),y:e.y+e.h/2,val:12,t:rnd(0,6)});
+}
+
+// ---- boss behaviour ----------------------------------------------------
+function hitBoss(dmg){
+  if(bossIntro>0) return;
+  boss.hp-=dmg; boss.hurt=6; S("bosshit");
+  floatText("-"+Math.round(dmg), boss.x+boss.w/2, boss.y-10, "#ffe08a", 30);
+  for(let i=0;i<6;i++) particles.push({x:boss.x+rnd(0,boss.w),y:boss.y+rnd(0,boss.h),vx:rnd(-4,4),vy:rnd(-5,1),life:rnd(12,26),col:"#ff6bd0",r:rnd(2,4),g:0.2});
+  if(boss.hp<=boss.maxhp*0.5 && boss.phase===1){ boss.phase=2; boss.cd=40; shake=16;
+    floatText("魔君暴怒! Hei Sha enrages!", boss.x+boss.w/2, boss.y-30, "#ff5b9c", 120); }
+  if(boss.hp<=0) winGame();
+}
+function updateBoss(){
+  if(bossIntro>0){ bossIntro--; if(bossIntro===1) floatText("黑煞魔君 HEI SHA, THE DEMON LORD", boss.x+boss.w/2, boss.y-40, "#ff5b9c", 160); return; }
+  boss.t++; if(boss.hurt>0) boss.hurt--;
+  boss.vy += GRAV; boss.vy=Math.min(boss.vy,16);
+  boss.dir = Math.sign(P.x-boss.x)||boss.dir;
+  const sp = boss.phase===2?2.5:1.6;
+  const dist = Math.abs((P.x+P.w/2)-(boss.x+boss.w/2));
+
+  if(boss.state==="idle"){
+    boss.vx = clamp((P.x-boss.x)*0.02, -sp, sp);
+    if(boss.cd>0) boss.cd--;
+    if(boss.cd<=0){
+      if(dist<180){ boss.state="slam"; boss.t=0; }
+      else { boss.state="volley"; boss.t=0; boss.shots=boss.phase===2?5:3; }
+      boss.cd = boss.phase===2?120:170;
+    }
+  } else if(boss.state==="volley"){
+    boss.vx*=0.8;
+    if(boss.t%12===0 && boss.shots>0){ boss.shots--;
+      const sx=boss.x+boss.w/2, sy=boss.y+40;
+      const ang = Math.atan2(P.y-sy, P.x-sx) + rnd(-0.18,0.18);
+      projectiles.push({x:sx,y:sy,vx:Math.cos(ang)*4.6,vy:Math.sin(ang)*4.6,w:16,h:16,life:170,foe:true,dmg:16});
+    }
+    if(boss.t>70) boss.state="idle";
+  } else if(boss.state==="slam"){
+    // leap then crash, shockwave
+    if(boss.t===1){ boss.vy=-13; boss.vx=boss.dir*5; shake=6; }
+    if(boss.t>14 && boss.onGround){
+      shake=18;
+      for(let s=-1;s<=1;s+=2)
+        projectiles.push({x:boss.x+boss.w/2,y:boss.groundY-14,vx:s*5.5,vy:0,w:22,h:22,life:80,foe:true,dmg:18});
+      for(let i=0;i<30;i++) particles.push({x:boss.x+boss.w/2+rnd(-60,60),y:boss.groundY,vx:rnd(-6,6),vy:rnd(-9,-1),life:rnd(20,40),col:"#ff6bd0",r:rnd(2,5),g:0.3});
+      boss.state="idle"; boss.vx=0;
+    }
+  }
+  boss.x+=boss.vx; collideX(boss);
+  boss.y+=boss.vy; boss.onGround=false;
+  for(const p of plats){ if(aabb(boss,p)){ if(boss.vy>0){boss.y=p.y-boss.h;boss.onGround=true;} boss.vy=0; } }
+  boss.x = clamp(boss.x, BOSS_X-60, LEVEL_W-boss.w);
+  if(aabb(P,boss) && P.inv<=0) damagePlayer(14, Math.sign(P.x-boss.x)*9, false);
+}
+
+function winGame(){
+  boss.dead=true; bossDefeated=true; boss=null; mode="win";
+  P.realm=REALMS.length-1; P.maxhp=realm().hp; P.hp=P.maxhp;
+  shake=24; S("win");
+}
+
+// ========================================================================
+//  RENDER
+// ========================================================================
+function drawRidge(r, par){
+  const off = camX*par;
+  ctx.fillStyle=r.col; ctx.beginPath(); ctx.moveTo(-50, H);
+  for(const [x,y] of r.pts) ctx.lineTo(x-off, y);
+  ctx.lineTo(LEVEL_W, H); ctx.closePath(); ctx.fill();
+}
+function sky(){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,"#0c1030"); g.addColorStop(0.5,"#141a3e"); g.addColorStop(1,"#20183a");
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // moon
+  ctx.fillStyle="#f2e8c8"; ctx.beginPath(); ctx.arc(W-140,110,46,0,7); ctx.fill();
+  ctx.fillStyle="#141a3e"; ctx.beginPath(); ctx.arc(W-120,98,42,0,7); ctx.fill();
+  // stars
+  for(let i=0;i<70;i++){ const x=(i*137.5)%W, y=(i*71.3)%(H*0.6);
+    ctx.globalAlpha=0.3+0.3*Math.sin(time*0.03+i); ctx.fillStyle="#cdd6ff"; ctx.fillRect(x,y,2,2); }
+  ctx.globalAlpha=1;
+}
+
+function drawPlayer(){
+  const sx=P.x-camX, sy=P.y;
+  ctx.save(); ctx.translate(sx+P.w/2, sy+P.h);
+  const face=P.dir; ctx.scale(face,1);
+  if(P.inv>0 && Math.floor(time/3)%2) ctx.globalAlpha=0.5;
+  const bob = P.onGround? Math.sin(P.anim)*1.5 : 0;
+  // flying-sword aura on dash / cloud-step
+  if(P.dash>0){ ctx.fillStyle="rgba(140,208,255,0.35)"; ctx.fillRect(-26,-P.h,52,P.h); }
+  // robe
+  ctx.fillStyle="#2f6fb0";
+  ctx.beginPath(); ctx.moveTo(-12,-P.h+16+bob); ctx.lineTo(12,-P.h+16+bob);
+  ctx.lineTo(16,0); ctx.lineTo(-16,0); ctx.closePath(); ctx.fill();
+  // sash
+  ctx.fillStyle="#e8d78a"; ctx.fillRect(-14,-P.h+30+bob,28,5);
+  // collar detail
+  ctx.fillStyle="#bfe0ff"; ctx.beginPath(); ctx.moveTo(-4,-P.h+16+bob);
+  ctx.lineTo(4,-P.h+16+bob); ctx.lineTo(0,-P.h+30+bob); ctx.closePath(); ctx.fill();
+  // head
+  ctx.fillStyle="#f0cda0"; ctx.beginPath(); ctx.arc(0,-P.h+10+bob,9,0,7); ctx.fill();
+  // hair + topknot
+  ctx.fillStyle="#201a2a"; ctx.beginPath(); ctx.arc(0,-P.h+8+bob,9,Math.PI,2*Math.PI); ctx.fill();
+  ctx.fillRect(-3,-P.h-1+bob,6,6);
+  ctx.fillStyle="#e8d78a"; ctx.fillRect(-4,-P.h+1+bob,8,2);
+  // sword
+  if(P.atk>0){
+    const sw = P.atk/12;
+    ctx.strokeStyle="#cdeeff"; ctx.lineWidth=6; ctx.globalAlpha*=0.8;
+    ctx.beginPath(); ctx.arc(10,-P.h+24+bob, 34, -1.1*(1-sw)-0.4, 1.1*sw+0.2); ctx.stroke();
+    ctx.lineWidth=2; ctx.strokeStyle="#ffffff"; ctx.stroke();
+  } else {
+    ctx.strokeStyle="#d7dbe6"; ctx.lineWidth=3;
+    ctx.beginPath(); ctx.moveTo(12,-P.h+26+bob); ctx.lineTo(30,-P.h+14+bob); ctx.stroke();
+    ctx.fillStyle="#8a6b3a"; ctx.fillRect(10,-P.h+25+bob,5,5);
+  }
+  ctx.restore(); ctx.globalAlpha=1;
+}
+
+function drawBeast(e){
+  const sx=e.x-camX, sy=e.y;
+  ctx.save(); ctx.translate(sx+e.w/2, sy+e.h);
+  if(e.hurt>0 && Math.floor(time/2)%2) ctx.globalAlpha=0.6;
+  ctx.scale(e.dir,1);
+  const step=Math.sin(e.anim)*3;
+  // body
+  ctx.fillStyle="#3a2150"; ctx.beginPath();
+  ctx.ellipse(0,-14,20,14,0,0,7); ctx.fill();
+  // legs
+  ctx.fillStyle="#2a1740"; ctx.fillRect(-14,-6+step,6,8); ctx.fillRect(8,-6-step,6,8);
+  // head
+  ctx.fillStyle="#46275e"; ctx.beginPath(); ctx.arc(14,-20,11,0,7); ctx.fill();
+  // horn
+  ctx.fillStyle="#1a0f28"; ctx.beginPath(); ctx.moveTo(18,-30); ctx.lineTo(24,-40); ctx.lineTo(22,-28); ctx.fill();
+  // eye
+  ctx.fillStyle="#ff4d6d"; ctx.beginPath(); ctx.arc(17,-21,2.6,0,7); ctx.fill();
+  // back spikes
+  ctx.fillStyle="#6a3fa0"; for(let i=-1;i<2;i++){ ctx.beginPath(); ctx.moveTo(i*10,-26); ctx.lineTo(i*10+4,-36); ctx.lineTo(i*10+8,-26); ctx.fill(); }
+  ctx.restore(); ctx.globalAlpha=1;
+  bar(sx, sy-8, e.w, e.hp/e.maxhp, "#b04dff");
+}
+function drawWisp(e){
+  const sx=e.x-camX, sy=e.y;
+  ctx.save(); ctx.translate(sx+e.w/2, sy+e.h/2);
+  if(e.hurt>0 && Math.floor(time/2)%2) ctx.globalAlpha=0.6;
+  const pulse=1+Math.sin(e.t*2)*0.12;
+  // ghost tail
+  ctx.fillStyle="rgba(170,110,255,0.5)";
+  ctx.beginPath(); ctx.moveTo(-14,0);
+  for(let i=0;i<5;i++) ctx.lineTo(-14+i*7, 18+Math.sin(e.t*3+i)*4);
+  ctx.lineTo(14,0); ctx.closePath(); ctx.fill();
+  // body
+  ctx.fillStyle="#7a4bd0"; ctx.beginPath(); ctx.arc(0,-2,16*pulse,Math.PI,2*Math.PI); ctx.fill();
+  ctx.fillRect(-16*pulse,-2,32*pulse,10);
+  // hood eyes
+  ctx.fillStyle="#ffd84d"; ctx.beginPath(); ctx.arc(-5,-2,2.4,0,7); ctx.arc(5,-2,2.4,0,7); ctx.fill();
+  ctx.restore(); ctx.globalAlpha=1;
+  bar(sx, sy-8, e.w, e.hp/e.maxhp, "#b04dff");
+}
+function drawBoss(){
+  const b=boss, sx=b.x-camX, sy=b.y;
+  ctx.save(); ctx.translate(sx+b.w/2, sy+b.h);
+  if(b.hurt>0 && Math.floor(time/2)%2) ctx.globalAlpha=0.7;
+  ctx.scale(b.dir,1);
+  const aura = b.phase===2?"rgba(255,80,160,0.25)":"rgba(150,60,220,0.2)";
+  ctx.fillStyle=aura; ctx.beginPath(); ctx.ellipse(0,-b.h/2, b.w*0.8, b.h*0.7,0,0,7); ctx.fill();
+  // robe/body
+  ctx.fillStyle = b.phase===2?"#4a1030":"#2a1240";
+  ctx.beginPath(); ctx.moveTo(-34,-b.h+40); ctx.lineTo(34,-b.h+40);
+  ctx.lineTo(50,0); ctx.lineTo(-50,0); ctx.closePath(); ctx.fill();
+  // shoulder spikes
+  ctx.fillStyle="#120820";
+  for(const s of [-1,1]){ ctx.beginPath(); ctx.moveTo(s*30,-b.h+42); ctx.lineTo(s*54,-b.h+30); ctx.lineTo(s*34,-b.h+52); ctx.fill(); }
+  // head
+  ctx.fillStyle="#5a2b70"; ctx.beginPath(); ctx.arc(0,-b.h+22,22,0,7); ctx.fill();
+  // horns
+  ctx.fillStyle="#0e0618";
+  ctx.beginPath(); ctx.moveTo(-14,-b.h+8); ctx.lineTo(-30,-b.h-22); ctx.lineTo(-6,-b.h+6); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(14,-b.h+8); ctx.lineTo(30,-b.h-22); ctx.lineTo(6,-b.h+6); ctx.fill();
+  // eyes
+  ctx.fillStyle= b.phase===2?"#ff2d6d":"#ff8a3d";
+  ctx.beginPath(); ctx.arc(-8,-b.h+22,4,0,7); ctx.arc(8,-b.h+22,4,0,7); ctx.fill();
+  // chest sigil
+  ctx.strokeStyle="#ff6bd0"; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.arc(0,-b.h+60, 10, 0, 7); ctx.stroke();
+  ctx.restore(); ctx.globalAlpha=1;
+}
+function bar(x,y,w,frac,col){
+  ctx.fillStyle="#000a"; ctx.fillRect(x-1,y-1,w+2,6);
+  ctx.fillStyle="#2a2f45"; ctx.fillRect(x,y,w,4);
+  ctx.fillStyle=col; ctx.fillRect(x,y,w*clamp(frac,0,1),4);
+}
+
+function drawHUD(){
+  // panel
+  ctx.fillStyle="rgba(10,12,26,0.8)"; ctx.fillRect(14,14,300,78);
+  ctx.strokeStyle="#3a4a7a"; ctx.lineWidth=1; ctx.strokeRect(14,14,300,78);
+  // realm
+  ctx.fillStyle="#ffd56b"; ctx.font="bold 20px 'Microsoft YaHei',sans-serif";
+  ctx.fillText(realm().cn, 26, 40);
+  ctx.fillStyle="#aeb6d8"; ctx.font="11px sans-serif";
+  ctx.fillText(realm().py, 62, 39);
+  // hp
+  ctx.fillStyle="#cdd"; ctx.font="10px sans-serif"; ctx.fillText("血 HP", 26, 56);
+  bar(66, 49, 232, P.hp/P.maxhp, "#ff5b6b");
+  // qi
+  ctx.fillText("气 QI", 26, 70);
+  bar(66, 63, 232, P.qi/P.maxqi, "#5bb6ff");
+  // essence to breakthrough
+  ctx.fillText("灵 ESSENCE", 26, 84);
+  const cap = P.realm<REALMS.length-2?ESSENCE_PER_REALM:1;
+  bar(90, 77, 208, P.essence/cap, "#7ae08a");
+
+  // boss bar
+  if(boss && !bossIntro){
+    const bw=560, bx=(W-bw)/2, by=H-40;
+    ctx.fillStyle="#000a"; ctx.fillRect(bx-2,by-2,bw+4,16);
+    ctx.fillStyle="#3a1030"; ctx.fillRect(bx,by,bw,12);
+    ctx.fillStyle="#ff4d8d"; ctx.fillRect(bx,by,bw*clamp(boss.hp/boss.maxhp,0,1),12);
+    ctx.fillStyle="#ffd1e6"; ctx.font="bold 13px 'Microsoft YaHei',sans-serif";
+    ctx.textAlign="center"; ctx.fillText("黑煞魔君 · Hei Sha, the Demon Lord", W/2, by-8); ctx.textAlign="left";
+  }
+}
+
+function drawDialogue(line){
+  const [who, text] = line;
+  const bx=60, bw=W-120, by=H-150, bh=110;
+  ctx.fillStyle="rgba(8,10,22,0.92)"; ctx.fillRect(bx,by,bw,bh);
+  ctx.strokeStyle="#6b5b9a"; ctx.lineWidth=2; ctx.strokeRect(bx,by,bw,bh);
+  // elder portrait (original character: bearded sect elder with topknot)
+  const px=bx+52, py=by+58;
+  ctx.fillStyle="#2b2340"; ctx.fillRect(bx+14,by+14,76,bh-28);
+  ctx.fillStyle="#d8c9a0"; ctx.beginPath(); ctx.arc(px,py-6,20,0,7); ctx.fill();      // head
+  ctx.fillStyle="#efe7d4"; ctx.beginPath(); ctx.arc(px,py+20,16,Math.PI,2*Math.PI,true); // beard
+  ctx.moveTo(px-16,py+20); ctx.quadraticCurveTo(px,py+52,px+16,py+20); ctx.fill();
+  ctx.fillStyle="#cfcac2"; ctx.fillRect(px-8,py-30,16,8);                              // topknot
+  ctx.fillStyle="#3a2e55"; ctx.beginPath(); ctx.arc(px,py-16,21,Math.PI,2*Math.PI); ctx.fill(); // hair
+  ctx.fillStyle="#1a1326"; ctx.fillRect(px-8,py-10,4,3); ctx.fillRect(px+4,py-10,4,3);  // eyes
+  // text
+  ctx.fillStyle="#ffd56b"; ctx.font="bold 16px 'Microsoft YaHei',sans-serif";
+  ctx.fillText(who, bx+108, by+34);
+  ctx.fillStyle="#e6ebff"; ctx.font="15px 'Microsoft YaHei',sans-serif";
+  wrapText(text, bx+108, by+62, bw-130, 22);
+  ctx.fillStyle="#7f88ab"; ctx.font="12px sans-serif";
+  ctx.fillText("▸ ENTER / J", bx+bw-96, by+bh-12);
+}
+function wrapText(t,x,y,maxw,lh){
+  const words=t.split(" "); let line="", yy=y;
+  for(const w of words){ const test=line+w+" ";
+    if(ctx.measureText(test).width>maxw && line){ ctx.fillText(line,x,yy); line=w+" "; yy+=lh; }
+    else line=test; }
+  ctx.fillText(line,x,yy);
+}
+function overlay(lines, title){
+  ctx.fillStyle="rgba(5,6,16,0.82)"; ctx.fillRect(0,0,W,H);
+  ctx.textAlign="center";
+  let y = H/2 - lines.length*13;
+  for(const ln of lines){
+    if(ln===title){ ctx.fillStyle="#ffd56b"; ctx.font="bold 30px 'Microsoft YaHei',sans-serif"; }
+    else if(ln.startsWith("—")){ ctx.fillStyle="#8fd0ff"; ctx.font="16px sans-serif"; }
+    else { ctx.fillStyle="#d6dcf0"; ctx.font="15px 'Microsoft YaHei',sans-serif"; }
+    ctx.fillText(ln, W/2, y); y+=26;
+  }
+  ctx.textAlign="left";
+}
+
+function render(){
+  ctx.save();
+  if(shake>0) ctx.translate(rnd(-shake,shake), rnd(-shake,shake));
+  sky();
+  drawRidge(ridgeFar, 0.2); drawRidge(ridgeMid, 0.45); drawRidge(ridgeNear, 0.7);
+
+  // lanterns
+  for(const l of lanterns){ const x=l.x-camX*0.7, y=l.y+Math.sin(time*0.02+l.p)*6;
+    ctx.globalAlpha=0.55; ctx.fillStyle="#ffcf6b"; ctx.beginPath(); ctx.arc(x,y,l.r,0,7); ctx.fill();
+    ctx.globalAlpha=0.15; ctx.beginPath(); ctx.arc(x,y,l.r*3,0,7); ctx.fill(); }
+  ctx.globalAlpha=1;
+
+  // platforms
+  for(const p of plats){
+    const x=p.x-camX; if(x>W||x+p.w<0) continue;
+    ctx.fillStyle="#2b2340"; ctx.fillRect(x,p.y,p.w,p.h);
+    ctx.fillStyle="#4a3e6e"; ctx.fillRect(x,p.y,p.w,6);
+    ctx.fillStyle="#6b5b9a"; ctx.fillRect(x,p.y,p.w,2);
+    // mossy spirit grass
+    ctx.fillStyle="#3fae78"; for(let gx=x%12;gx<p.w;gx+=14){ if(gx>=0&&gx<W) ctx.fillRect(x+gx,p.y-3,2,3); }
+  }
+  // hazards (demonic fire talismans)
+  for(const hz of hazards){ const x=hz.x-camX;
+    for(let i=0;i<hz.w;i+=10){ const fy=hz.y+Math.sin(time*0.2+i)*3;
+      ctx.fillStyle="#ff5b3d"; ctx.beginPath(); ctx.moveTo(x+i,hz.y+hz.h);
+      ctx.lineTo(x+i+5,fy); ctx.lineTo(x+i+10,hz.y+hz.h); ctx.fill();
+      ctx.fillStyle="#ffd24d"; ctx.beginPath(); ctx.moveTo(x+i+2,hz.y+hz.h);
+      ctx.lineTo(x+i+5,fy+6); ctx.lineTo(x+i+8,hz.y+hz.h); ctx.fill(); }
+  }
+  // fire sea at bottom
+  ctx.fillStyle="#1a0a14"; ctx.fillRect(0,H-6,W,6);
+
+  // boss gate pillars
+  for(const gx of [BOSS_X-60]){ const x=gx-camX;
+    ctx.fillStyle="#1d1530"; ctx.fillRect(x,0,16,H); ctx.fillStyle="#ff5b9c";
+    for(let y=40;y<H;y+=60) ctx.fillRect(x+4,y,8,24); }
+
+  // checkpoint shrines (stone stele + talisman orb)
+  for(const sh of shrines){ const x=sh.x-camX, y=sh.y; if(x<-40||x>W+40) continue;
+    ctx.fillStyle="#3b3650"; ctx.fillRect(x-10,y-54,20,54);           // stele
+    ctx.fillStyle="#4f4a68"; ctx.fillRect(x-14,y-58,28,8);            // cap
+    ctx.fillStyle="#2a2740"; ctx.fillRect(x-14,y-6,28,8);             // base
+    const glow = sh.on ? "#8fe6ff" : "#5a5570";
+    ctx.globalAlpha = sh.on ? 0.5+0.3*Math.sin(time*0.1) : 0.4;
+    ctx.fillStyle=glow; ctx.beginPath(); ctx.arc(x,y-40, sh.on?9:6, 0,7); ctx.fill();
+    ctx.globalAlpha=1; ctx.fillStyle=sh.on?"#dff6ff":"#7a7590";
+    ctx.beginPath(); ctx.arc(x,y-40,3,0,7); ctx.fill();
+    if(sh.on){ ctx.globalAlpha=0.15; ctx.fillStyle="#8fe6ff"; ctx.beginPath(); ctx.arc(x,y-40,22,0,7); ctx.fill(); ctx.globalAlpha=1; }
+  }
+
+  // orbs
+  for(const o of orbs){ const x=o.x-camX, y=o.y;
+    ctx.globalAlpha=0.25; ctx.fillStyle="#9be8a0"; ctx.beginPath(); ctx.arc(x,y,9,0,7); ctx.fill();
+    ctx.globalAlpha=1; ctx.fillStyle="#d7ffd9"; ctx.beginPath(); ctx.arc(x,y,4,0,7); ctx.fill(); }
+
+  // entities
+  for(const e of enemies){ if(e.type==="beast") drawBeast(e); else drawWisp(e); }
+  if(boss) drawBoss();
+  drawPlayer();
+
+  // projectiles
+  for(const b of projectiles){ const x=b.x-camX, y=b.y;
+    if(b.foe){ ctx.fillStyle="#c76bff"; ctx.beginPath(); ctx.arc(x,y,b.w/2,0,7); ctx.fill();
+      ctx.globalAlpha=0.3; ctx.beginPath(); ctx.arc(x,y,b.w,0,7); ctx.fill(); ctx.globalAlpha=1; }
+    else { // flying sword
+      ctx.save(); ctx.translate(x,y); ctx.scale(b.dir,1);
+      ctx.fillStyle="#cdeeff"; ctx.fillRect(-13,-2,26,4);
+      ctx.fillStyle="#ffffff"; ctx.beginPath(); ctx.moveTo(13,-3); ctx.lineTo(20,0); ctx.lineTo(13,3); ctx.fill();
+      ctx.globalAlpha=0.4; ctx.fillStyle="#8fd0ff"; ctx.fillRect(-22,-1,10,2); ctx.globalAlpha=1;
+      ctx.restore(); }
+  }
+  // particles
+  for(const pt of particles){ ctx.globalAlpha=clamp(pt.life/30,0,1); ctx.fillStyle=pt.col;
+    ctx.fillRect(pt.x-camX-pt.r/2, pt.y-pt.r/2, pt.r, pt.r); }
+  ctx.globalAlpha=1;
+
+  // ascension ring
+  if(ascendRing>0){ ctx.strokeStyle="#ffe08a"; ctx.lineWidth=3; ctx.globalAlpha=ascendRing/40;
+    ctx.beginPath(); ctx.arc(P.x-camX+P.w/2, P.y+P.h/2, (40-ascendRing)*5, 0,7); ctx.stroke(); ctx.globalAlpha=1; }
+
+  // floats
+  for(const f of floats){ ctx.globalAlpha=clamp(1-f.age/f.life,0,1);
+    ctx.fillStyle=f.col; ctx.font="bold 15px 'Microsoft YaHei',sans-serif"; ctx.textAlign="center";
+    ctx.fillText(f.t, f.x-camX, f.y); ctx.textAlign="left"; }
+  ctx.globalAlpha=1;
+  ctx.restore();
+
+  drawHUD();
+
+  // mute indicator
+  if(Audio.muted){ ctx.fillStyle="#889"; ctx.font="11px sans-serif"; ctx.textAlign="right";
+    ctx.fillText("🔇 muted (M)", W-14, 24); ctx.textAlign="left"; }
+
+  if(introI>=0 && mode==="play") drawDialogue(INTRO[introI]);
+
+  if(paused && mode==="play") overlay(["暂停 · PAUSED","",
+    "move A/D · jump W/Space (double = cloud-step)","sword J · flying-sword K · dash Shift",
+    "M mute · P resume","","— press P to resume —"], "暂停 · PAUSED");
+
+  if(mode==="title") overlay(PROLOGUE, PROLOGUE[0]);
+  if(mode==="dead") overlay(["道消身殒 · YOUR DAO IS SEVERED","",
+    "Even immortals fall. The wheel of rebirth turns...","","— press ENTER to try again —"],
+    "道消身殒 · YOUR DAO IS SEVERED");
+  if(mode==="win") drawWin();
+}
+
+let winT=0;
+function drawWin(){
+  winT++;
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,"#fff6d8"); g.addColorStop(1,"#d8b7ff");
+  ctx.globalAlpha=clamp(winT/80,0,0.9); ctx.fillStyle=g; ctx.fillRect(0,0,W,H); ctx.globalAlpha=1;
+  // light rays
+  ctx.save(); ctx.translate(W/2,H/2);
+  for(let i=0;i<16;i++){ ctx.rotate(Math.PI/8 + 0.002*winT);
+    ctx.fillStyle="rgba(255,240,200,0.12)"; ctx.beginPath(); ctx.moveTo(0,0);
+    ctx.lineTo(900,-60); ctx.lineTo(900,60); ctx.fill(); }
+  ctx.restore();
+  ctx.textAlign="center";
+  ctx.fillStyle="#6a3b00"; ctx.font="bold 40px 'Microsoft YaHei',sans-serif";
+  ctx.fillText("飞升成仙 · ASCENSION", W/2, H/2-60);
+  ctx.fillStyle="#3a2050"; ctx.font="17px 'Microsoft YaHei',sans-serif";
+  const lines=[
+    "Hei Sha falls, and the stolen essence returns to you at last.",
+    "Nine-colored clouds gather. The Heavenly Court opens its gates.",
+    "You step onto the bridge of stars — no longer mortal, no longer alone.",
+    "Ling Xiao has walked the whole road. The immortal has come home.",
+  ];
+  let y=H/2-10; for(const l of lines){ ctx.fillText(l,W/2,y); y+=28; }
+  ctx.fillStyle="#6a3b00"; ctx.font="15px sans-serif"; ctx.fillText("— press ENTER —", W/2, H/2+140);
+  ctx.textAlign="left";
+}
+
+// ========================================================================
+//  MAIN LOOP (fixed step)
+// ========================================================================
+let acc=0, last=performance.now();
+function frame(now){
+  acc += Math.min(now-last, 50); last=now;
+  while(acc>=16.67){ update(); acc-=16.67; }
+  Audio.tick();
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+<script src="../../arcade-home.js"></script></body>
+</html>

@@ -1,0 +1,5 @@
+ios/App/Web/
+ios/*.xcodeproj/
+ios/DerivedData/
+ios/Payload/
+ios/*.ipa

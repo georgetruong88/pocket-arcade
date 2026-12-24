@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Pocket Arcade</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    min-height: 100vh;
+    background: linear-gradient(180deg, #0a192f 0%, #143c5a 100%);
+    font-family: -apple-system, "Segoe UI", sans-serif;
+    color: #e8f1f8;
+    display: flex; flex-direction: column; align-items: center;
+    padding: calc(env(safe-area-inset-top, 20px) + 24px) 20px 40px;
+  }
+  h1 { font-size: 28px; letter-spacing: 2px; margin-bottom: 6px; text-shadow: 0 0 18px rgba(80,220,255,.5); }
+  p.sub { color: #7fa8c4; font-size: 13px; margin-bottom: 28px; }
+  .grid { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 420px; }
+  a.tile {
+    display: flex; align-items: center; gap: 16px;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(128,220,255,.25);
+    border-radius: 20px; padding: 14px 18px;
+    text-decoration: none; color: inherit;
+    transition: transform .1s ease;
+  }
+  a.tile:active { transform: scale(.97); background: rgba(255,255,255,.12); }
+  a.tile img { width: 68px; height: 68px; border-radius: 16px; object-fit: cover; }
+  .t-name { font-size: 18px; font-weight: 600; }
+  .t-desc { font-size: 12.5px; color: #8fb3cc; margin-top: 3px; }
+</style>
+</head>
+<body>
+  <h1>POCKET ARCADE</h1>
+  <p class="sub">three games, one app</p>
+  <div class="grid">
+    <a class="tile" href="games/obsidian/index.html">
+      <img src="icons/obsidian.png" alt="">
+      <div><div class="t-name">Obsidian Gambit</div><div class="t-desc">Chess against Cthulhu on an obsidian board</div></div>
+    </a>
+    <a class="tile" href="games/immortal/index.html">
+      <img src="icons/immortal.png" alt="">
+      <div><div class="t-name">Immortal Ascension</div><div class="t-desc">Cultivate your way to immortality</div></div>
+    </a>
+    <a class="tile" href="games/baimathuat/index.html">
+      <img src="icons/baimathuat.png" alt="">
+      <div><div class="t-name">B&agrave;i Ma Thu&#7853;t</div><div class="t-desc">Magic card duel</div></div>
+    </a>
+  </div>
+</body>
+</html>
